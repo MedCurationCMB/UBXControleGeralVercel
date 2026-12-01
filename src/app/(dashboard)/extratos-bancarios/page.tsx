@@ -133,7 +133,7 @@ export default function ExtratosBancariosPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="page-title">Extratos Bancários</h1>
+        <h1 className="page-title">Conciliação Bancária</h1>
         <p className="page-subtitle">Envie o extrato exportado do banco (CSV, OFX ou TXT) para guardar os lançamentos e ver tabela e gráfico.</p>
       </div>
 

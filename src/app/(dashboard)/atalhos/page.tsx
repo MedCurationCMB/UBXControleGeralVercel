@@ -71,6 +71,10 @@ const sections: Section[] = [
     ],
   },
   {
+    title: 'Conciliação',
+    columns: [[{ label: 'Conciliação Bancária', href: '/extratos-bancarios', icon: Landmark }]],
+  },
+  {
     title: 'Configurações Gerais',
     columns: [
       [
@@ -113,7 +117,7 @@ export default function AtalhosPage() {
   const { session } = useSession()
   const modulo = session?.modulo ?? null
   const secoesVisiveis = sections.filter(s =>
-    (s.title !== 'Módulo de Pagamentos' || veModulo(modulo, 'pagamentos')) && (s.title !== 'Módulo de Recebimentos' || veModulo(modulo, 'recebimentos')))
+    (s.title !== 'Conciliação' || !modulo) && (s.title !== 'Módulo de Pagamentos' || veModulo(modulo, 'pagamentos')) && (s.title !== 'Módulo de Recebimentos' || veModulo(modulo, 'recebimentos')))
   return (
     <div className="space-y-8">
       <div>

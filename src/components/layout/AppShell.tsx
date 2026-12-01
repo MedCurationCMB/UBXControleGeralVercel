@@ -86,10 +86,15 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: 'Conciliação',
+    items: [
+      { label: 'Conciliação Bancária', href: '/extratos-bancarios', icon: Landmark, semModuloOnly: true },
+    ],
+  },
+  {
     title: 'Configurações',
     items: [
       { label: 'Centros de Resultado', href: '/empresas', icon: Building2 },
-      { label: 'Extratos Bancários', href: '/extratos-bancarios', icon: Landmark, semModuloOnly: true },
       { label: 'Relatórios', href: '/relatorios', icon: BarChart3, ownerOnly: true },
       { label: 'Projetos e Acessos', href: '/projetos', icon: Layers, adminOnly: true, semModuloOnly: true },
       { label: 'Painel Admin', href: '/admin', icon: ShieldCheck, adminOnly: true, semModuloOnly: true },
