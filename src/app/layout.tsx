@@ -5,7 +5,7 @@ import './globals.css'
 const fonte = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-sans' })
 
 export const metadata: Metadata = {
-  title: 'UBX Controle Geral — CMB Capital',
+  title: 'Controle Requisições e Financeiro',
   description: 'Sistema de controle de pagamentos e recebimentos',
   icons: {
     icon: '/assets/logo2.png',
