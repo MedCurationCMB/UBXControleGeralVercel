@@ -50,7 +50,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     return NextResponse.json({ error: 'Este usuário ainda não teve o cadastro autorizado pelo owner' }, { status: 400 })
   }
 
-  const { error } = await supabaseServer.from('usuarios_projetos').insert({ usuario_id: usuario.id, projeto_id: projetoId, papel: p.papel, modulo: p.modulo })
+  const { error } = await supabaseServer.from('usuarios_projetos').insert({ usuario_id: usuario.id, projeto_id: projetoId, papel: p.papel, modulo: p.modulo, todos_centros: false }) // entra sem ver nenhum centro até o gestor escolher
   if (error) {
     return NextResponse.json(
       { error: error.code === '23505' ? 'Este usuário já faz parte do projeto' : error.message },

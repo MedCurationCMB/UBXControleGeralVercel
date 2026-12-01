@@ -27,7 +27,7 @@ export default function ProjetosPage() {
   const [novoNome, setNovoNome] = useState('')
   const [renomeando, setRenomeando] = useState<{ id: number; nome: string } | null>(null)
   const [email, setEmail] = useState('')
-  const [perfil, setPerfil] = useState('user')
+  const [perfil, setPerfil] = useState('')
 
   // Centros de resultado que o membro vê
   const [centrosDe, setCentrosDe] = useState<Membro | null>(null)
@@ -93,8 +93,8 @@ export default function ProjetosPage() {
     setMsg(null)
     const { ok, erro, d } = await chamar(`/api/admin/projetos/${selecionado}/membros`, 'POST', { email, perfil })
     if (!ok) return aviso('erro', erro)
-    setEmail('')
-    aviso('ok', `${d.username} agora tem acesso ao projeto.`)
+    setEmail(''); setPerfil('')
+    aviso('ok', `${d.username} foi adicionado, mas ainda não vê nenhum centro de resultado. Escolha os centros na coluna "Centros de resultado".`)
     carregarMembros(selecionado)
     if (ehOwner) carregarProjetos()
   }
@@ -253,12 +253,13 @@ export default function ProjetosPage() {
           <input className="input max-w-xs" type="email" placeholder="E-mail do usuário (já cadastrado)" value={email}
             onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === 'Enter' && adicionar()} />
           <select className="input w-auto" value={perfil} onChange={e => setPerfil(e.target.value)}>
+            <option value="" disabled>Escolha o perfil</option>
             {PERFIS.map(o => <option key={o.valor} value={o.valor}>{o.label}</option>)}
           </select>
-          <button onClick={adicionar} disabled={!email.trim() || selecionado == null} className="btn-primary gap-1.5 text-sm"><Plus size={14} /> Adicionar acesso</button>
+          <button onClick={adicionar} disabled={!email.trim() || !perfil || selecionado == null} className="btn-primary gap-1.5 text-sm"><Plus size={14} /> Adicionar acesso</button>
         </div>
         <p className="text-xs text-slate-400 mt-2">
-          O usuário precisa ter feito o cadastro e estar autorizado pelo owner. Usuário e Administrador (sem módulo) veem Pagamentos e Recebimentos; os perfis de Pagamento ou de Recebimento só veem o módulo escolhido. Só o Administrador dos dois módulos gerencia acessos.
+          O usuário precisa ter feito o cadastro e estar autorizado pelo owner. Ao adicionar, ele entra sem ver nenhum centro: escolha os centros (ou "Todos") na coluna ao lado.Usuário e Administrador (sem módulo) veem Pagamentos e Recebimentos; os perfis de Pagamento ou de Recebimento só veem o módulo escolhido. Só o Administrador dos dois módulos gerencia acessos.
         </p>
       </div>
 
