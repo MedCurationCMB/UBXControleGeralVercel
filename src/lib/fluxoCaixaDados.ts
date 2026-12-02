@@ -1,0 +1,169 @@
+import { clienteDoUsuario } from '@/lib/supabase/usuario'
+import { createServerClient } from '@/lib/supabase/server'
+import { CONTAS, type TipoConta } from '@/lib/extratoVinculo'
+import {
+  itensDasContas, itensDosPedidos, itensDosAjustes,
+  type Ajuste, type Conta, type Item, type LinhaPedido, type SaldoInicial, type TipoFluxo,
+} from '@/lib/fluxoCaixa'
+import type { SessionPayload } from '@/types/database'
+
+// Leitura e gravação do Fluxo de Caixa, usadas pelas rotas da tela e pelo MCP.
+// Saldo inicial, saldo informado do banco e ajustes ficam em TABELA: sem policy de RLS, só o servidor lê e grava.
+const TABELA = 'fluxo_saldo_lancamentos'
+const PAGE = 1000
+const EM_ABERTO = ['Autorizado', 'Aguardando Autorização', 'Aguardando Ajuste']
+
+// Só owner e administrador sem módulo (o fluxo junta Pagamentos e Recebimentos)
+export const podeFluxo = (s: SessionPayload) => s.hierarquia === 'owner' || (s.hierarquia === 'admin' && !s.modulo)
+// Conciliação e saldo são do projeto inteiro: quem vê só alguns centros não recebe nem grava
+export const veTudo = (s: SessionPayload) => s.hierarquia === 'owner' || !s.restrito
+export const hojeBrasilia = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+const dataValida = (d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d))
+const centavos = (v: number) => Math.round(v * 100) / 100
+
+type Linha = Record<string, unknown>
+type Resposta = PromiseLike<{ data: unknown; error: { message: string } | null }>
+
+async function todas(consulta: (de: number, ate: number) => Resposta): Promise<Linha[]> {
+  const out: Linha[] = []
+  for (let de = 0; ; de += PAGE) {
+    const { data, error } = await consulta(de, de + PAGE - 1)
+    if (error) throw new Error(error.message)
+    const lote = (data ?? []) as Linha[]
+    out.push(...lote)
+    if (lote.length < PAGE) return out
+  }
+}
+
+// Linhas e períodos dos extratos do projeto (sem policy de RLS: cliente de serviço, filtrado pelo projeto)
+async function carregarExtratos(projetoId: number) {
+  const servico = createServerClient()
+  const [extratos, linhas] = await Promise.all([
+    todas((a, b) => servico.from('extratos_bancarios').select('periodo_inicio, periodo_fim').eq('projeto_id', projetoId).order('periodo_inicio').range(a, b)),
+    todas((a, b) => servico.from('extratos_bancarios_lancamentos')
+      .select('id, data, descricao, valor, extratos_bancarios!inner(projeto_id)')
+      .eq('extratos_bancarios.projeto_id', projetoId).order('id').range(a, b)),
+  ])
+  return {
+    periodos: extratos.map(e => ({ de: e.periodo_inicio as string, ate: e.periodo_fim as string })),
+    linhas: linhas.map(l => ({ id: l.id as number, data: l.data as string, descricao: l.descricao as string, valor: Number(l.valor) })),
+  }
+}
+
+async function carregar(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projetoId: number, lado: TipoConta, hoje: string, dataDaLinha: Map<number, string>) {
+  const { tabela, pedido, fluxo, parte, benef, status } = CONTAS[lado]
+  const tipo: TipoFluxo = lado === 'pagar' ? 'saida' : 'entrada'
+
+  const [contas, pedidos, linhas] = await Promise.all([
+    todas((a, b) => db.from(tabela)
+      .select(`id, pedido_id, data_vencimento, data_pagamento, valor_pagar, valor_pagamento, extrato_lancamento_id, ${status}, ${benef}, ${pedido}(empresa, categoria, ${parte}, status, cancelado)`)
+      .eq('projeto_id', projetoId).order('id').range(a, b)),
+    todas((a, b) => db.from(pedido).select('id, status').eq('projeto_id', projetoId)
+      .in('status', EM_ABERTO).not('cancelado', 'is', true).order('id').range(a, b)),
+    todas((a, b) => db.from(fluxo).select(`pedido_id, mes, ano, valor_referente, empresa, categoria, ${parte}, ${benef}`)
+      .eq('projeto_id', projetoId).order('id').range(a, b)),
+  ])
+
+  const lancadas: Conta[] = contas.map(c => {
+    const p = (c[pedido] ?? {}) as Linha
+    return {
+      pedido_id: c.pedido_id as number | null,
+      data_vencimento: c.data_vencimento as string | null,
+      data_pagamento: c.data_pagamento as string | null,
+      valor_pagar: c.valor_pagar as number | null,
+      valor_pagamento: c.valor_pagamento as number | null,
+      status: c[status] as number | null,
+      parte: (c[benef] ?? p[parte] ?? '') as string,
+      empresa: (p.empresa ?? '') as string,
+      categoria: (p.categoria ?? '') as string,
+      pedido_encerrado: p.cancelado === true || p.status === 'Não Autorizado' || p.status === 'Cancelado',
+      conciliado: dataDaLinha.get(c.extrato_lancamento_id as number) ?? null,
+    }
+  })
+  const statusDoPedido = new Map(pedidos.map(p => [p.id as number, p.status as string]))
+  const doPedido: LinhaPedido[] = linhas.filter(l => statusDoPedido.has(l.pedido_id as number)).map(l => ({
+    pedido_id: l.pedido_id as number,
+    mes: Number(l.mes),
+    ano: Number(l.ano),
+    valor: Number(l.valor_referente),
+    status: statusDoPedido.get(l.pedido_id as number)!,
+    parte: (l[benef] ?? l[parte] ?? '') as string,
+    empresa: (l.empresa ?? '') as string,
+    categoria: (l.categoria ?? '') as string,
+  }))
+
+  const a = itensDasContas(tipo, lancadas, hoje)
+  const comConta = new Set(lancadas.map(c => c.pedido_id).filter((x): x is number => x != null))
+  const b = itensDosPedidos(tipo, doPedido, comConta, hoje)
+  const vinculadas = contas.map(c => c.extrato_lancamento_id as number | null).filter((x): x is number => x != null)
+  return { itens: [...a.itens, ...b.itens], semData: a.semData, antigos: b.antigos, vinculadas }
+}
+
+export async function carregarFluxo(s: SessionPayload) {
+  const db = await clienteDoUsuario(s) // com RLS: projeto e centros do usuário
+  const hoje = hojeBrasilia()
+  const completo = veTudo(s)
+  const [extratos, saldos] = await Promise.all([
+    completo ? carregarExtratos(s.projetoId) : { periodos: [], linhas: [] },
+    todas((a, b) => createServerClient().from(TABELA).select('tipo, data, valor, motivo, usuario, criado_em')
+      .eq('projeto_id', s.projetoId).order('id').range(a, b)),
+  ])
+  const dataDaLinha = new Map(extratos.linhas.map(l => [l.id, l.data]))
+  const [pagar, receber] = await Promise.all([
+    carregar(db, s.projetoId, 'pagar', hoje, dataDaLinha),
+    carregar(db, s.projetoId, 'receber', hoje, dataDaLinha),
+  ])
+  // vale o último registro de cada tipo; os anteriores ficam como histórico
+  const ultimo = (tipo: string): SaldoInicial | null => {
+    const r = saldos.filter(x => x.tipo === tipo).at(-1)
+    return r ? { valor: Number(r.valor), data: r.data as string } : null
+  }
+  // quem vê só alguns centros usa a data de início, mas não recebe valores do projeto inteiro
+  const inicial = ultimo('saldo_inicial')
+  const ajustes: Ajuste[] = saldos.filter(x => completo && x.tipo === 'ajuste').map(x => ({
+    data: x.data as string, valor: Number(x.valor), motivo: x.motivo as string, usuario: x.usuario as string, criado_em: x.criado_em as string,
+  }))
+  const vinculadas = new Set([...pagar.vinculadas, ...receber.vinculadas])
+  const itens: Item[] = [...pagar.itens, ...receber.itens, ...itensDosAjustes(ajustes)].sort((x, y) => x.data.localeCompare(y.data))
+  // ponytail: devolve todos os itens e quem chama filtra; agregar no banco se passar de dezenas de milhares de contas
+  return {
+    hoje, itens, completo, ajustes,
+    saldoInicial: inicial && !completo ? { valor: 0, data: inicial.data } : inicial,
+    saldoBanco: completo ? ultimo('saldo_banco') : null,
+    periodos: extratos.periodos,
+    linhasSemConta: extratos.linhas.filter(l => !vinculadas.has(l.id)).sort((x, y) => x.data.localeCompare(y.data)),
+    semData: pagar.semData + receber.semData,
+    antigos: { saida: pagar.antigos, entrada: receber.antigos },
+  }
+}
+
+export type ErroSaldo = { erro: string; status: number }
+export interface NovoSaldo { tipo: unknown; data: unknown; valor: unknown; motivo?: unknown }
+
+// Confere um saldo ou ajuste antes de gravar (também usado na prévia do MCP). Quem chama já conferiu o perfil.
+export async function conferirSaldo(projetoId: number, { tipo, data, valor, motivo }: NovoSaldo): Promise<ErroSaldo | null> {
+  const erro = (m: string, status = 400) => ({ erro: m, status })
+  if (tipo !== 'saldo_inicial' && tipo !== 'saldo_banco' && tipo !== 'ajuste') return erro('Tipo inválido')
+  if (typeof valor !== 'number' || !Number.isFinite(valor) || !dataValida(data)) return erro('Informe o valor e a data')
+  if (tipo !== 'ajuste') return null
+  if (centavos(valor) === 0) return erro('O ajuste não pode ser zero')
+  if (String(motivo ?? '').trim().length < 5) return erro('Descreva o motivo do ajuste (mínimo 5 letras)')
+  if (data > hojeBrasilia()) return erro('O ajuste não pode ter data futura')
+  // sem saldo inicial a diferença não significa nada, e o ajuste não pode ser apagado
+  const { data: inicial, error } = await createServerClient().from(TABELA).select('data')
+    .eq('projeto_id', projetoId).eq('tipo', 'saldo_inicial').order('id', { ascending: false }).limit(1).maybeSingle()
+  if (error) return erro(error.message, 500)
+  if (!inicial || (inicial.data as string) > data) return erro('Informe o saldo inicial, com data anterior à do ajuste, antes de ajustar')
+  return null
+}
+
+// Só inclui: nada é editado nem apagado (correção = novo registro).
+export async function gravarSaldo(projetoId: number, usuario: string, novo: NovoSaldo): Promise<ErroSaldo | null> {
+  const problema = await conferirSaldo(projetoId, novo)
+  if (problema) return problema
+  const { error } = await createServerClient().from(TABELA).insert({
+    projeto_id: projetoId, tipo: novo.tipo, data: novo.data, valor: centavos(novo.valor as number),
+    motivo: novo.tipo === 'ajuste' ? String(novo.motivo).trim() : null, usuario,
+  })
+  return error ? { erro: error.message, status: 500 } : null
+}

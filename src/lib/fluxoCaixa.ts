@@ -136,3 +136,14 @@ export function saldoDoSistema(itens: Item[], inicial: SaldoInicial | null, ate:
     (i.situacao === 'Realizado' || i.situacao === 'Ajuste') && i.data >= (inicial?.data ?? '') && i.data <= ate ? s + i.valor : s, inicial?.valor ?? 0)
   return Math.round(soma * 100) / 100
 }
+
+// Meses do período sem nenhum extrato importado: neles a diferença é falta de extrato.
+export function mesesSemExtrato(periodos: { de: string; ate: string }[], de: string, ate: string) {
+  const out: string[] = []
+  for (let m = de.slice(0, 7); m <= ate.slice(0, 7);) {
+    if (!periodos.some(x => x.de.slice(0, 7) <= m && x.ate.slice(0, 7) >= m)) out.push(m)
+    const [a, n] = m.split('-').map(Number)
+    m = new Date(Date.UTC(a, n, 1)).toISOString().slice(0, 7)
+  }
+  return out
+}

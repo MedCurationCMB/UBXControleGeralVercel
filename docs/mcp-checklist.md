@@ -77,6 +77,12 @@ Ainda sem gravação real testada: rejeitar pedido/requisição de verdade fora 
 - [x] Conciliar e desfazer (`vincular_extrato`, `desvincular_extrato`)
 - [x] 📎 Importar extrato (CSV, OFX ou TXT do Banco Inter, por link: `importar_extrato`; duplicado recusado; mesma importação da tela, agora em `src/lib/extratoImportacao.ts`)
 
+## Fluxo de Caixa
+
+- [x] Fluxo de Caixa (`consultar_fluxo_caixa`: três previsões por dia ou mês, totais, lançamentos, filtros e pedidos antigos), como na tela. Só owner e administrador sem módulo
+- [x] Fluxo Conciliado e saldo da conta (`consultar_fluxo_conciliado`), saldo do banco (`informar_saldo_banco`), ajuste com motivo (`lancar_ajuste_saldo`, não apaga) e saldo inicial com data (`definir_saldo_inicial`). Gravações com prévia; conciliação e gravação exigem ver todos os centros
+- Teste: `node scripts/teste-mcp-fluxo.mjs "<usuário>"` (servidor local rodando): UBX só leitura e prévia; grava e apaga no PROJETO DEV
+
 ## Upload (infraestrutura)
 
 Chat não entrega arquivo à ferramenta. Solução prevista: o MCP gera um link temporário (cerca de 30 min, token assinado com usuário + item + tipo) para uma página de upload de PDF (um ou vários), que grava como a tela (Backblaze B2 + tabela `documentos`). Limite atual: 4 MB por arquivo (limite de envio da Vercel).

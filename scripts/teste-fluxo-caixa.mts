@@ -1,6 +1,6 @@
 // node scripts/teste-fluxo-caixa.mts  (datas, sinais, pedido sem conta e saldo acumulado)
 import assert from 'node:assert/strict'
-import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, serie, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
+import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, mesesSemExtrato, serie, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
 
 const hoje = '2026-12-10'
 const conta = (o: Partial<Conta>): Conta => ({
@@ -59,5 +59,8 @@ const comAjuste = [...k, ...itensDosAjustes([{ data: '2026-12-05', valor: -7.5, 
 assert.equal(saldoDoSistema(comAjuste, { valor: 1000, data: '2026-12-01' }, '2026-12-31'), 892.5) // a conta em aberto fica fora
 assert.equal(saldoDoSistema(comAjuste, { valor: 1000, data: '2026-12-03' }, '2026-12-04'), 990)
 assert.equal(saldoDoSistema(comAjuste, null, '2026-12-04'), -100)
+
+assert.deepEqual(mesesSemExtrato([{ de: '2026-08-01', ate: '2026-08-31' }, { de: '2026-10-01', ate: '2026-10-31' }], '2026-08-15', '2027-01-02'),
+  ['2026-09', '2026-11', '2026-12', '2027-01'])
 
 console.log('ok')

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from 'recharts'
-import { serie, saldoDoSistema, type Ajuste, type Item, type SaldoInicial } from '@/lib/fluxoCaixa'
+import { serie, saldoDoSistema, mesesSemExtrato, type Ajuste, type Item, type SaldoInicial } from '@/lib/fluxoCaixa'
 import { brl, curto, dataBr } from './formato'
 
 export interface LinhaBanco { id: number; data: string; descricao: string; valor: number }
@@ -28,16 +28,6 @@ const LINHAS = [
 ]
 const ordem = (dataKey: unknown) => LINHAS.findIndex(l => l.chave === dataKey)
 const POR_PAGINA = 100
-const mesesEntre = (de: string, ate: string) => {
-  const out: string[] = []
-  for (let m = de.slice(0, 7); m <= ate.slice(0, 7);) {
-    out.push(m)
-    const [a, n] = m.split('-').map(Number)
-    m = new Date(Date.UTC(a, n, 1)).toISOString().slice(0, 7)
-  }
-  return out
-}
-
 export default function Conciliado(p: Props) {
   const [filtro, setFiltro] = useState<'todas' | 'sim' | 'nao' | 'banco'>('nao')
   const [pagina, setPagina] = useState(0)
@@ -71,9 +61,7 @@ export default function Conciliado(p: Props) {
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA))
   const faixa = <T,>(v: T[]) => v.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA)
   const fim = pontos.at(-1)
-  const semExtrato = periodoOk
-    ? mesesEntre(p.de, ate).filter(m => !p.periodos.some(x => x.de.slice(0, 7) <= m && x.ate.slice(0, 7) >= m))
-    : []
+  const semExtrato = periodoOk ? mesesSemExtrato(p.periodos, p.de, ate) : []
 
   // Comparação com o banco: sempre o projeto inteiro, sem filtros
   const ref = p.saldoBanco

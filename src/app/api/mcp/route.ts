@@ -13,6 +13,7 @@ import { registrarRealocacao } from '@/lib/mcp/realocacao'
 import { registrarManutencao } from '@/lib/mcp/manutencao'
 import { registrarUpload } from '@/lib/mcp/upload'
 import { registrarRemessa } from '@/lib/mcp/remessa'
+import { registrarFluxo } from '@/lib/mcp/fluxo'
 import { sessaoDe } from '@/lib/mcp/usuario'
 import { meusProjetos, registrarProjetos } from '@/lib/mcp/projetos'
 
@@ -44,6 +45,7 @@ export async function POST(req: Request) {
   registrarManutencao(server, s)
   registrarUpload(server, s, baseUrl(req))
   registrarRemessa(server, s, baseUrl(req))
+  registrarFluxo(server, s)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)
   return transport.handleRequest(req)
