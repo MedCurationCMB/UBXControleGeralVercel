@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { mesesSemExtrato, saldoDoSistema, serie, type Item } from '@/lib/fluxoCaixa'
-import { carregarFluxo, conferirSaldo, gravarSaldo, podeFluxo, veTudo, hojeBrasilia, type NovoSaldo } from '@/lib/fluxoCaixaDados'
+import { itensDoOrcamento, mesesSemExtrato, saldoDoSistema, serie, visaoCompras, type Item } from '@/lib/fluxoCaixa'
+import { carregarCompras, carregarFluxo, conferirSaldo, gravarSaldo, podeFluxo, veTudo, hojeBrasilia, type NovoSaldo } from '@/lib/fluxoCaixaDados'
 import { brl, falha, ok } from '@/lib/mcp/pedidos'
 import type { SessionPayload } from '@/types/database'
 
@@ -46,15 +46,16 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
 
   server.registerTool('consultar_fluxo_caixa', {
     description: 'Fluxo de Caixa do projeto (aba "Fluxo de Caixa"): saldo acumulado por dia ou mês com três previsões (lançado; + pedidos autorizados; + pendentes de autorização), totais de entradas e saídas e, com detalhar=true, os lançamentos. ' +
-      'Começa na data do saldo inicial do projeto. Contas vencidas em aberto entram hoje; pedido sem conta lançada entra no último dia do mês dele. Só administrador.',
+      'Começa na data do saldo inicial do projeto. Contas vencidas em aberto entram hoje; o que falta lançar de cada pedido entra no último dia do mês dele. Só administrador.',
     inputSchema: {
       ...filtros,
       agrupar: z.enum(['dia', 'mes']).default('mes'),
-      incluir_antigos: z.boolean().default(false).describe('considerar pedidos de meses passados sem conta lançada (entram hoje)'),
+      incluir_antigos: z.boolean().default(false).describe('considerar o que falta lançar de pedidos de meses passados (entra hoje)'),
       detalhar: z.boolean().default(false),
+      incluir_saldo_orcamento: z.boolean().default(false).describe('coluna à parte: previsão completa menos o saldo do orçamento de compras sem pedido (mês atual em diante)'),
     },
     annotations: { readOnlyHint: true },
-  }, async ({ agrupar, incluir_antigos, detalhar, ...f }) => {
+  }, async ({ agrupar, incluir_antigos, detalhar, incluir_saldo_orcamento, ...f }) => {
     if (!podeFluxo(s)) return nega()
     const d = await carregarFluxo(s)
     const [ano, mes] = d.hoje.split('-').map(Number)
@@ -64,6 +65,9 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
     const itens = filtrar(d.itens.filter(i => incluir_antigos || !i.antigo), f)
     const recorte = !!(f.tipo || f.centro || f.categoria)
     let pontos = serie(itens, recorte ? null : d.saldoInicial, p.de, p.ate, agrupar === 'mes')
+    const orc = incluir_saldo_orcamento && f.tipo !== 'entrada'
+      ? new Map(serie(itensDoOrcamento(d.orcamento, d.hoje).filter(i => (!f.centro || i.empresa === f.centro) && (!f.categoria || i.categoria === f.categoria)), null, p.de, p.ate, agrupar === 'mes').map(x => [x.data, x.lancado]))
+      : null
     // por dia: só os dias em que o saldo muda (e o último), para a resposta não virar uma lista de dias iguais
     if (agrupar === 'dia') {
       pontos = pontos.filter((x, n) => n === 0 || n === pontos.length - 1 || x.lancado !== pontos[n - 1].lancado || x.autorizado !== pontos[n - 1].autorizado || x.pendente !== pontos[n - 1].pendente)
@@ -77,14 +81,50 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
       `Fluxo de Caixa — ${s.projetoNome}, de ${dia(p.de)} a ${dia(p.ate)}. ${saldo}`,
       `Entradas ${brl(entradas)} · Saídas ${brl(Math.abs(saidas))} · Resultado ${brl(soma(linhas))}`,
       '',
-      `Saldo ${agrupar === 'mes' ? 'no fim de cada mês' : 'nos dias com movimento'} (data | lançado | + autorizados | + pendentes):`,
-      ...pontos.slice(0, 120).map(x => `${dia(x.data)} | ${brl(x.lancado)} | ${brl(x.autorizado)} | ${brl(x.pendente)}`),
+      `Saldo ${agrupar === 'mes' ? 'no fim de cada mês' : 'nos dias com movimento'} (data | lançado | + autorizados | + pendentes${orc ? ' | + saldo do orçamento de compras' : ''}):`,
+      ...pontos.slice(0, 120).map(x => `${dia(x.data)} | ${brl(x.lancado)} | ${brl(x.autorizado)} | ${brl(x.pendente)}${orc ? ` | ${brl(x.pendente + (orc.get(x.data) ?? 0))}` : ''}`),
       ...(pontos.length > 120 ? [`… e mais ${pontos.length - 120} dias (use agrupar=mes ou um período menor).`] : []),
       ...(d.antigos.saida || d.antigos.entrada
-        ? [`${incluir_antigos ? 'Incluídos em hoje' : 'Fora do fluxo'}: pedidos de meses anteriores sem conta lançada (a pagar ${brl(Math.abs(d.antigos.saida))}, a receber ${brl(d.antigos.entrada)}).`]
+        ? [`${incluir_antigos ? 'Incluídos em hoje' : 'Fora do fluxo'}: pedidos de meses anteriores ainda não lançados (a pagar ${brl(Math.abs(d.antigos.saida))}, a receber ${brl(d.antigos.entrada)}).`]
         : []),
       ...(d.semData ? [`${d.semData} conta(s) sem vencimento nem pagamento ficaram fora.`] : []),
       ...(detalhar ? ['', 'Lançamentos:', listar(linhas, linhaItem)] : []),
+    ].join('\n'))
+  })
+
+  server.registerTool('consultar_compras', {
+    description: 'Aba "Compras" do Fluxo de Caixa, por mês: orçado, saldo do orçamento, pedido (aprovado e não aprovado), a lançar, lançado, a pagar lançado, pago e a pagar total (a lançar + a pagar lançado). ' +
+      'O que está em aberto de meses passados entra no mês atual; saldo do orçamento só do mês atual em diante. Só administrador.',
+    inputSchema: {
+      de: z.string().optional().describe('AAAA-MM'),
+      ate: z.string().optional().describe('AAAA-MM'),
+      centro: filtros.centro,
+      categoria: filtros.categoria,
+    },
+    annotations: { readOnlyHint: true },
+  }, async ({ de, ate, centro, categoria }) => {
+    if (!podeFluxo(s)) return nega()
+    if ([de, ate].some(m => m && !/^\d{4}-(0[1-9]|1[0-2])$/.test(m))) return falha('Meses no formato AAAA-MM.')
+    const d = await carregarCompras(s)
+    const [ano, mes] = d.hoje.split('-').map(Number)
+    const inicio = d.inicio?.slice(0, 7)
+    let desde = de ?? inicio ?? d.hoje.slice(0, 7)
+    if (inicio && desde < inicio) desde = inicio
+    const fim = ate ?? new Date(Date.UTC(ano, mes + 2, 1)).toISOString().slice(0, 7)
+    if (desde > fim) return falha('Período inválido.')
+    const passa = (x: { empresa: string; categoria: string }) => (!centro || x.empresa === centro) && (!categoria || x.categoria === categoria)
+    const linhas = d.linhas.filter(passa)
+    const ids = new Set(linhas.map(l => l.pedido_id))
+    const meses = visaoCompras(d.contas.filter(c => passa(c) || (c.pedido_id != null && ids.has(c.pedido_id))), linhas, d.orcamento.filter(passa), d.hoje, desde, fim)
+    return ok([
+      `Compras — ${s.projetoNome}, de ${desde} a ${fim}.`,
+      ...meses.flatMap(m => [
+        '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}:`,
+        `Orçado ${brl(m.orcado)} · saldo do orçamento ${brl(m.saldoOrcamento)}`,
+        `Pedido ${brl(m.aprovado + m.naoAprovado)} (aprovado ${brl(m.aprovado)}, não aprovado ${brl(m.naoAprovado)})`,
+        `A lançar ${brl(m.aLancar)} · lançado ${brl(m.lancado)} (a pagar lançado ${brl(m.aPagarLancado)}, pago ${brl(m.pago)})`,
+        `A pagar total ${brl(m.aPagarTotal)}`,
+      ]),
     ].join('\n'))
   })
 

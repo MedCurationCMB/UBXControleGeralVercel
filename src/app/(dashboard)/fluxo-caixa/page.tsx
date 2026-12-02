@@ -3,8 +3,9 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from 'recharts'
-import { serie, type Ajuste, type Camada, type Item, type SaldoInicial } from '@/lib/fluxoCaixa'
+import { serie, itensDoOrcamento, type Ajuste, type Camada, type Item, type LinhaOrcamento, type SaldoInicial } from '@/lib/fluxoCaixa'
 import Conciliado, { type LinhaBanco } from './Conciliado'
+import Compras from './Compras'
 import { brl, curto, dataBr } from './formato'
 
 interface Dados {
@@ -14,19 +15,21 @@ interface Dados {
   semData: number
   antigos: { saida: number; entrada: number }
   completo: boolean
+  orcamento: LinhaOrcamento[]
   saldoBanco: SaldoInicial | null
   ajustes: Ajuste[]
   periodos: { de: string; ate: string }[]
   linhasSemConta: LinhaBanco[]
 }
 
+const LINHA_ORCAMENTO = { chave: 'orcamento', nome: '+ saldo do orçamento de compras', cor: '#eda100' }
 const LINHAS: { chave: Camada; nome: string; cor: string }[] = [
   { chave: 'lancado', nome: 'Lançado', cor: '#2a78d6' },
   { chave: 'autorizado', nome: '+ pedidos autorizados', cor: '#008300' },
   { chave: 'pendente', nome: '+ pendentes de autorização', cor: '#e87ba4' },
 ]
 const ORIGEM: Record<Camada, string> = { lancado: 'Conta lançada', autorizado: 'Pedido autorizado', pendente: 'Pedido pendente' }
-const ordem = (dataKey: unknown) => LINHAS.findIndex(l => l.chave === dataKey)
+const ordem = (dataKey: unknown) => (dataKey === 'orcamento' ? LINHAS.length : LINHAS.findIndex(l => l.chave === dataKey))
 const POR_PAGINA = 100
 
 const diaMes = (ano: number, mes: number, dia: number) => new Date(Date.UTC(ano, mes, dia)).toISOString().slice(0, 10)
@@ -35,11 +38,12 @@ const unicos = (v: string[]) => [...new Set(v.filter(Boolean))].sort((a, b) => a
 export default function FluxoCaixaPage() {
   const [dados, setDados] = useState<Dados | null>(null)
   const [erro, setErro] = useState('')
-  const [aba, setAba] = useState<'fluxo' | 'conciliado'>('fluxo')
+  const [aba, setAba] = useState<'fluxo' | 'compras' | 'conciliado'>('fluxo')
   const [deC, setDeC] = useState('')
   const [ateC, setAteC] = useState('')
   const [porMes, setPorMes] = useState(false)
   const [comAntigos, setComAntigos] = useState(false)
+  const [comOrcamento, setComOrcamento] = useState(false)
   const [de, setDe] = useState('')
   const [ate, setAte] = useState('')
   const [tipo, setTipo] = useState('')
@@ -92,10 +96,16 @@ export default function FluxoCaixaPage() {
   const inicio = dados?.saldoInicial?.data ?? ''
   const desde = de < inicio ? inicio : de
   const periodoOk = !!de && !!ate && desde <= ate && Date.parse(ate) - Date.parse(desde) <= 1100 * 864e5
-  const pontos = useMemo(
-    () => (periodoOk ? serie(filtrados, recorte ? null : dados?.saldoInicial ?? null, desde, ate, porMes) : []),
-    [filtrados, recorte, dados, desde, ate, porMes, periodoOk]
-  )
+  const pontos = useMemo(() => {
+    if (!periodoOk) return []
+    const base = serie(filtrados, recorte ? null : dados?.saldoInicial ?? null, desde, ate, porMes)
+    if (!comOrcamento || tipo === 'entrada') return base
+    // linha à parte: a previsão completa menos o orçamento que ainda não virou pedido
+    const orc = itensDoOrcamento(dados?.orcamento ?? [], dados!.hoje)
+      .filter(i => (!empresa || i.empresa === empresa) && (!categoria || i.categoria === categoria))
+    const acumulado = new Map(serie(orc, null, desde, ate, porMes).map(p => [p.data, p.lancado]))
+    return base.map(p => ({ ...p, orcamento: Math.round((p.pendente + (acumulado.get(p.data) ?? 0)) * 100) / 100 }))
+  }, [filtrados, recorte, dados, desde, ate, porMes, periodoOk, comOrcamento, tipo, empresa, categoria])
 
   const linhas = useMemo(() => {
     const termo = busca.trim().toLowerCase()
@@ -118,13 +128,12 @@ export default function FluxoCaixaPage() {
         <p className="page-subtitle">Recebimentos e pagamentos por dia, com o saldo acumulado.</p>
       </div>
 
-      {dados.completo && (
-        <div className="flex flex-wrap gap-1">
-          {([['fluxo', 'Fluxo de Caixa'], ['conciliado', 'Fluxo Conciliado']] as const).map(([id, nome]) => (
+      <div className="flex flex-wrap gap-1">
+        {([['fluxo', 'Fluxo de Caixa'], ['compras', 'Compras'], ['conciliado', 'Fluxo Conciliado']] as const)
+          .filter(([id]) => id !== 'conciliado' || dados.completo).map(([id, nome]) => (
             <button key={id} onClick={() => setAba(id)} className={aba === id ? 'btn-primary text-sm' : 'btn-secondary text-sm'}>{nome}</button>
           ))}
-        </div>
-      )}
+      </div>
 
       <p className="text-sm text-slate-600">
         {dados.saldoInicial
@@ -133,6 +142,7 @@ export default function FluxoCaixaPage() {
         {dados.completo && <> <Link href="/projetos" className="text-primary-700 underline">Alterar em Projetos e Acessos</Link></>}
       </p>
 
+      {aba === 'compras' ? <Compras /> : <>
       <div className="card p-5">
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <label className="text-xs text-slate-500">De
@@ -164,7 +174,13 @@ export default function FluxoCaixaPage() {
         {aba === 'fluxo' ? (
           <label className="flex items-center gap-2 mt-3 text-sm text-slate-700">
             <input type="checkbox" checked={comAntigos} onChange={e => setComAntigos(e.target.checked)} />
-            Considerar pedidos antigos sem conta lançada (entram hoje)
+            Considerar pedidos antigos ainda não lançados (entram hoje)
+          </label>
+        ) : null}
+        {aba === 'fluxo' ? (
+          <label className="flex items-center gap-2 mt-2 text-sm text-slate-700">
+            <input type="checkbox" checked={comOrcamento} onChange={e => setComOrcamento(e.target.checked)} />
+            Mostrar linha com o saldo do orçamento de compras (sem pedido, do mês atual em diante)
           </label>
         ) : (
           <div className="flex gap-1 mt-3">
@@ -207,7 +223,7 @@ export default function FluxoCaixaPage() {
                 <Tooltip itemSorter={i => ordem(i.dataKey)} labelFormatter={d => (porMes ? rotulo(String(d)) : dataBr(String(d)))} formatter={v => brl(Number(v))} />
                 <Legend itemSorter={i => ordem(i.dataKey)} />
                 <ReferenceLine y={0} stroke="#8793A6" />
-                {LINHAS.map(l => (
+                {[...LINHAS, ...(comOrcamento && tipo !== 'entrada' ? [LINHA_ORCAMENTO] : [])].map(l => (
                   <Line key={l.chave} dataKey={l.chave} name={l.nome} stroke={l.cor} strokeWidth={2} dot={porMes} isAnimationActive={false} />
                 ))}
               </LineChart>
@@ -215,10 +231,10 @@ export default function FluxoCaixaPage() {
           </div>
         )}
         <ul className="mt-3 space-y-1 text-xs text-slate-500">
-          <li>Contas vencidas em aberto entram hoje. Pedido sem conta lançada entra no último dia do mês dele.</li>
+          <li>Contas vencidas em aberto entram hoje. O que falta lançar de cada pedido entra no último dia do mês dele.</li>
           {(dados.antigos.saida !== 0 || dados.antigos.entrada !== 0) && (
             <li className="text-amber-700">
-              {comAntigos ? 'Incluídos no fluxo, em hoje' : 'Fora do fluxo'}: pedidos de meses anteriores sem conta lançada (a pagar {brl(Math.abs(dados.antigos.saida))}, a receber {brl(dados.antigos.entrada)}).
+              {comAntigos ? 'Incluídos no fluxo, em hoje' : 'Fora do fluxo'}: pedidos de meses anteriores ainda não lançados (a pagar {brl(Math.abs(dados.antigos.saida))}, a receber {brl(dados.antigos.entrada)}).
             </li>
           )}
           {dados.semData > 0 && <li className="text-amber-700">{dados.semData} conta(s) sem vencimento nem pagamento ficaram fora.</li>}
@@ -278,6 +294,7 @@ export default function FluxoCaixaPage() {
           </div>
         )}
       </div>
+      </>}
       </>}
     </div>
   )

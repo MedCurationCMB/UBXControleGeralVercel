@@ -69,14 +69,13 @@ export function itensDasContas(tipo: TipoFluxo, contas: Conta[], hoje: string) {
   return { itens, semData }
 }
 
-// Pedidos que ainda não viraram conta (com conta, o valor já está em "lançado"). O pedido só guarda mês e ano:
+// O que falta lançar de cada pedido (o já lançado está nas contas). O pedido só guarda mês e ano:
 // entra no último dia do mês. Meses anteriores ao atual: somados em `antigos` (aviso) e marcados no item,
 // datados de hoje, para a tela incluir quando o usuário pedir.
-export function itensDosPedidos(tipo: TipoFluxo, linhas: LinhaPedido[], comConta: Set<number>, hoje: string) {
+export function itensDosPedidos(tipo: TipoFluxo, linhas: LinhaPedido[], lancado: Map<number, number>, hoje: string) {
   const itens: Item[] = []
   let antigos = 0
-  for (const l of linhas) {
-    if (comConta.has(l.pedido_id)) continue
+  for (const l of aLancar(linhas, lancado)) {
     const data = new Date(Date.UTC(l.ano, l.mes, 0)).toISOString().slice(0, 10)
     const valor = sinal(tipo, l.valor)
     const antigo = data.slice(0, 7) < hoje.slice(0, 7)
@@ -147,3 +146,117 @@ export function mesesSemExtrato(periodos: { de: string; ate: string }[], de: str
   }
   return out
 }
+
+// ---- Visão de Compras (por mês): a escadinha orçado > pedido > aprovado > lançado > pago ----
+
+export interface LinhaOrcamento { mes: string; valor: number; saldo: number; empresa: string; categoria: string } // mes: 'AAAA-MM'
+export const SERIES_COMPRAS = ['orcado', 'saldoOrcamento', 'aprovado', 'naoAprovado', 'lancado', 'pago', 'aLancar', 'aPagarLancado', 'aPagarTotal'] as const
+export type SerieCompras = typeof SERIES_COMPRAS[number]
+export type MesCompras = { mes: string } & Record<SerieCompras, number>
+
+const mesDe = (l: { ano: number; mes: number }) => `${l.ano}-${String(l.mes).padStart(2, '0')}`
+const paga = (c: Conta) => c.status === 3 || c.valor_pagamento != null
+const cents = (n: number) => Math.round(n * 100) / 100
+
+// Quanto já foi lançado em contas, por pedido
+export function lancadoPorPedido(contas: Conta[]) {
+  const m = new Map<number, number>()
+  for (const c of contas) {
+    if (c.pedido_id != null && (paga(c) || !c.pedido_encerrado)) m.set(c.pedido_id, (m.get(c.pedido_id) ?? 0) + Number(c.valor_pagar ?? 0))
+  }
+  return m
+}
+
+// O que falta lançar de cada pedido, nos meses do fluxo dele: o já lançado abate os meses mais antigos primeiro.
+export function aLancar(linhas: LinhaPedido[], lancado: Map<number, number>): LinhaPedido[] {
+  const resta = new Map(lancado)
+  const out: LinhaPedido[] = []
+  for (const l of [...linhas].sort((a, b) => a.ano - b.ano || a.mes - b.mes)) {
+    const disponivel = resta.get(l.pedido_id) ?? 0
+    const usado = Math.min(disponivel, l.valor)
+    resta.set(l.pedido_id, disponivel - usado)
+    const falta = cents(l.valor - usado)
+    if (falta > 0) out.push({ ...l, valor: falta })
+  }
+  return out
+}
+
+// Meses de `de` a `ate` ('AAAA-MM'). O que está em aberto de mês passado (a lançar e a pagar) entra no mês atual;
+// do orçamento, o saldo não usado de meses passados fica fora. Não aprovado = aguardando autorização ou ajuste.
+export function visaoCompras(contas: Conta[], linhas: LinhaPedido[], orcamento: LinhaOrcamento[], hoje: string, de: string, ate: string): MesCompras[] {
+  const meses = new Map<string, MesCompras>()
+  for (let m = de; m <= ate && meses.size < 60;) {
+    meses.set(m, { mes: m, ...Object.fromEntries(SERIES_COMPRAS.map(s => [s, 0])) } as MesCompras)
+    const [a, n] = m.split('-').map(Number)
+    m = new Date(Date.UTC(a, n, 1)).toISOString().slice(0, 7)
+  }
+  const atual = hoje.slice(0, 7)
+  const somar = (m: string, serie: SerieCompras, v: number) => {
+    const linha = meses.get(m)
+    if (linha) linha[serie] = cents(linha[serie] + v)
+  }
+  const emAberto = (m: string) => (m < atual ? atual : m)
+
+  for (const c of contas) {
+    const venc = dia(c.data_vencimento)
+    const quando = venc ?? dia(c.data_pagamento)
+    if (!quando || (!paga(c) && c.pedido_encerrado)) continue
+    somar(quando.slice(0, 7), 'lancado', Number(c.valor_pagar ?? 0))
+    if (paga(c)) somar((dia(c.data_pagamento) ?? quando).slice(0, 7), 'pago', Number(c.valor_pagamento ?? c.valor_pagar ?? 0))
+    else {
+      somar(emAberto(quando.slice(0, 7)), 'aPagarLancado', Number(c.valor_pagar ?? 0))
+      somar(emAberto(quando.slice(0, 7)), 'aPagarTotal', Number(c.valor_pagar ?? 0))
+    }
+  }
+  for (const l of linhas) somar(mesDe(l), l.status === 'Autorizado' ? 'aprovado' : 'naoAprovado', l.valor)
+  for (const l of aLancar(linhas, lancadoPorPedido(contas))) {
+    if (l.status !== 'Autorizado') continue
+    somar(emAberto(mesDe(l)), 'aLancar', l.valor)
+    somar(emAberto(mesDe(l)), 'aPagarTotal', l.valor)
+  }
+  for (const o of orcamento) {
+    somar(o.mes, 'orcado', o.valor)
+    if (o.mes >= atual) somar(o.mes, 'saldoOrcamento', Math.max(o.saldo, 0))
+  }
+  return [...meses.values()]
+}
+
+export interface PedidoCompra {
+  pedido_id: number; parte: string; empresa: string; categoria: string; aprovado: boolean; meses: string[]
+  valor: number; lancado: number; pago: number; aLancar: number; aPagarLancado: number; aPagarTotal: number
+}
+
+// Um pedido por linha, com a mesma conta da escadinha
+export function pedidosDeCompra(contas: Conta[], linhas: LinhaPedido[]): PedidoCompra[] {
+  const m = new Map<number, PedidoCompra>()
+  for (const l of linhas) {
+    const p = m.get(l.pedido_id) ?? {
+      pedido_id: l.pedido_id, parte: l.parte, empresa: l.empresa, categoria: l.categoria, aprovado: l.status === 'Autorizado',
+      meses: [], valor: 0, lancado: 0, pago: 0, aLancar: 0, aPagarLancado: 0, aPagarTotal: 0,
+    }
+    p.valor = cents(p.valor + l.valor)
+    p.meses.push(mesDe(l))
+    m.set(l.pedido_id, p)
+  }
+  for (const c of contas) {
+    const p = c.pedido_id == null ? undefined : m.get(c.pedido_id)
+    if (!p) continue
+    p.lancado = cents(p.lancado + Number(c.valor_pagar ?? 0))
+    if (paga(c)) p.pago = cents(p.pago + Number(c.valor_pagamento ?? c.valor_pagar ?? 0))
+    else p.aPagarLancado = cents(p.aPagarLancado + Number(c.valor_pagar ?? 0))
+  }
+  for (const p of m.values()) {
+    p.aLancar = p.aprovado ? Math.max(cents(p.valor - p.lancado), 0) : 0
+    p.aPagarTotal = cents(p.aLancar + p.aPagarLancado)
+  }
+  return [...m.values()].sort((a, b) => b.pedido_id - a.pedido_id)
+}
+
+// Saldo do orçamento de compras como saída possível (linha à parte no Fluxo de Caixa): último dia do mês,
+// só do mês atual em diante; o que sobrou de meses passados fica fora.
+export const itensDoOrcamento = (orcamento: LinhaOrcamento[], hoje: string): Item[] => orcamento
+  .filter(o => o.saldo > 0 && o.mes >= hoje.slice(0, 7))
+  .map(o => ({
+    data: new Date(Date.UTC(Number(o.mes.slice(0, 4)), Number(o.mes.slice(5)), 0)).toISOString().slice(0, 10),
+    tipo: 'saida', valor: -o.saldo, camada: 'lancado', situacao: 'Previsto', empresa: o.empresa, categoria: o.categoria, parte: '', pedido_id: null,
+  }))
