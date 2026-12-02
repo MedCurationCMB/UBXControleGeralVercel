@@ -33,7 +33,13 @@ const somarMeses = (m: string, n: number) => {
 }
 const unicos = (v: string[]) => [...new Set(v.filter(Boolean))].sort((a, b) => a.localeCompare(b))
 
-export default function Compras() {
+// Mesma visão para os dois lados: Compras (pagamentos) e Vendas (recebimentos), só mudam os nomes
+export default function Compras({ vendas = false }: { vendas?: boolean }) {
+  const t = vendas
+    ? { titulo: 'Vendas', aberto: 'A receber lançado', feito: 'Recebido', total: 'A receber total', parte: 'Cliente', filtro: 'Com algo a receber', data: 'do recebimento' }
+    : { titulo: 'Compras', aberto: 'A pagar lançado', feito: 'Pago', total: 'A pagar total', parte: 'Fornecedor', filtro: 'Com algo a pagar', data: 'do pagamento' }
+  const nomes: Partial<Record<Chave, string>> = { aPagarLancado: t.aberto, pago: t.feito, aPagarTotal: t.total }
+  const series = LINHAS.map(l => ({ ...l, nome: nomes[l.chave] ?? l.nome }))
   const [dados, setDados] = useState<Dados | null>(null)
   const [erro, setErro] = useState('')
   const [de, setDe] = useState('')
@@ -48,15 +54,15 @@ export default function Compras() {
 
   useEffect(() => {
     (async () => {
-      const r = await fetch('/api/fluxo-caixa/compras')
+      const r = await fetch(`/api/fluxo-caixa/compras${vendas ? '?lado=vendas' : ''}`)
       const d = await r.json().catch(() => ({}))
-      if (!r.ok) return setErro(d.error ?? 'Erro ao carregar as compras')
+      if (!r.ok) return setErro(d.error ?? 'Erro ao carregar')
       setDados(d)
       const atual = (d.hoje as string).slice(0, 7)
       setDe((d.inicio ?? d.hoje).slice(0, 7))
       setAte(somarMeses(atual, 3))
     })()
-  }, [])
+  }, [vendas])
   useEffect(() => { setPagina(0) }, [empresa, categoria, filtro, busca, de, ate])
 
   const inicio = dados?.inicio?.slice(0, 7) ?? ''
@@ -129,7 +135,7 @@ export default function Compras() {
 
       <div className="card p-5">
         <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
-          <p className="text-sm font-medium text-slate-700">Compras por mês{acumulado ? ' (acumulado)' : ''}</p>
+          <p className="text-sm font-medium text-slate-700">{t.titulo} por mês{acumulado ? ' (acumulado)' : ''}</p>
           <div className="flex gap-1">
             {[false, true].map(a => (
               <button key={String(a)} onClick={() => setAcumulado(a)} className={acumulado === a ? 'btn-primary text-sm' : 'btn-secondary text-sm'}>
@@ -139,7 +145,7 @@ export default function Compras() {
           </div>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 mb-3">
-          {LINHAS.map(l => (
+          {series.map(l => (
             <label key={l.chave} className="flex items-center gap-1.5 text-xs text-slate-700">
               <input type="checkbox" checked={visiveis.includes(l.chave)}
                 onChange={e => setVisiveis(v => (e.target.checked ? [...v, l.chave] : v.filter(x => x !== l.chave)))} />
@@ -158,7 +164,7 @@ export default function Compras() {
                 <YAxis tickFormatter={v => curto(Number(v))} tick={{ fontSize: 11 }} width={70} />
                 <Tooltip itemSorter={i => ordem(i.dataKey)} labelFormatter={m => mesBr(String(m))} formatter={v => brl(Number(v))} />
                 <Legend itemSorter={i => ordem(i.dataKey)} />
-                {LINHAS.filter(l => visiveis.includes(l.chave)).map(l => (
+                {series.filter(l => visiveis.includes(l.chave)).map(l => (
                   <Line key={l.chave} dataKey={l.chave} name={l.nome} stroke={l.cor} strokeDasharray={l.traco} strokeWidth={l.largura ?? 2} dot isAnimationActive={false} />
                 ))}
               </LineChart>
@@ -176,7 +182,7 @@ export default function Compras() {
                 </tr>
               </thead>
               <tbody>
-                {LINHAS.map(l => (
+                {series.map(l => (
                   <tr key={l.chave} className={`table-row ${l.chave === 'aPagarTotal' ? 'font-semibold' : ''}`}>
                     <td className="table-cell whitespace-nowrap" style={{ paddingLeft: `${0.75 + l.nivel}rem` }}>{l.nome}</td>
                     {meses.map(m => <td key={m.mes} className="table-cell text-right whitespace-nowrap">{brl(m[l.chave])}</td>)}
@@ -187,8 +193,9 @@ export default function Compras() {
           </div>
         )}
         <ul className="mt-3 space-y-1 text-xs text-slate-500">
-          <li>Orçado = Saldo do orçamento + Pedido. Pedido = Não aprovado + Aprovado. A pagar total = A lançar + A pagar lançado.</li>
-          <li>Orçamento e pedido usam o mês informado; Lançado, o vencimento; Pago, a data do pagamento. Por isso a conta nem sempre fecha dentro do mesmo mês.</li>
+          <li>Orçado = Saldo do orçamento + Pedido. Pedido = Não aprovado + Aprovado. {t.total} = A lançar + {t.aberto}.</li>
+          <li>Orçamento e pedido usam o mês informado; Lançado, o vencimento; {t.feito}, a data {t.data}. Por isso a conta nem sempre fecha dentro do mesmo mês.</li>
+          {vendas && <li>Venda lançada direto, sem passar pelo orçamento, não consome o saldo: por isso Pedido pode ser maior que Orçado. Ela entra no mês do primeiro vencimento.</li>}
           <li>O saldo do orçamento considera do mês atual em diante. O que está em aberto de meses passados entra no mês atual.</li>
           {antigos > 0 && <li className="text-amber-700">Do “A lançar” de {mesBr(atual)}, {brl(antigos)} vem de pedidos de meses anteriores (até {dataBr(dados.hoje)}).</li>}
         </ul>
@@ -197,13 +204,13 @@ export default function Compras() {
       <div className="card p-5">
         <div className="flex flex-wrap items-center gap-3 mb-3">
           <select className="input w-auto" value={filtro} onChange={e => setFiltro(e.target.value as typeof filtro)}>
-            <option value="pagar">Com algo a pagar</option>
+            <option value="pagar">{t.filtro}</option>
             <option value="naoAprovado">Não aprovados</option>
             <option value="periodo">Pedidos dos meses escolhidos</option>
           </select>
-          <input className="input max-w-xs" placeholder="Fornecedor ou nº do pedido" value={busca} onChange={e => setBusca(e.target.value)} />
+          <input className="input max-w-xs" placeholder={`${t.parte} ou nº do pedido`} value={busca} onChange={e => setBusca(e.target.value)} />
           <span className="text-sm text-slate-600 ml-auto">
-            {pedidos.length} pedido(s) · Valor {brl(soma('valor'))} · A lançar {brl(soma('aLancar'))} · A pagar lançado {brl(soma('aPagarLancado'))} · A pagar total {brl(soma('aPagarTotal'))}
+            {pedidos.length} pedido(s) · Valor {brl(soma('valor'))} · A lançar {brl(soma('aLancar'))} · {t.aberto} {brl(soma('aPagarLancado'))} · {t.total} {brl(soma('aPagarTotal'))}
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -211,10 +218,10 @@ export default function Compras() {
             <thead>
               <tr className="text-left text-slate-500 border-b border-slate-100">
                 <th className="table-cell font-medium">Pedido</th>
-                <th className="table-cell font-medium">Fornecedor</th>
+                <th className="table-cell font-medium">{t.parte}</th>
                 <th className="table-cell font-medium">Centro de resultado</th>
                 <th className="table-cell font-medium">Situação</th>
-                {['Valor', 'Lançado', 'Pago', 'A lançar', 'A pagar lançado', 'A pagar total'].map(t => <th key={t} className="table-cell font-medium text-right">{t}</th>)}
+                {['Valor', 'Lançado', t.feito, 'A lançar', t.aberto, t.total].map(c => <th key={c} className="table-cell font-medium text-right">{c}</th>)}
               </tr>
             </thead>
             <tbody>

@@ -2,7 +2,7 @@ import { clienteDoUsuario } from '@/lib/supabase/usuario'
 import { createServerClient } from '@/lib/supabase/server'
 import { CONTAS, type TipoConta } from '@/lib/extratoVinculo'
 import {
-  itensDasContas, itensDosPedidos, itensDosAjustes, lancadoPorPedido,
+  itensDasContas, itensDosPedidos, itensDosAjustes, lancadoPorPedido, linhasSemFluxo,
   type Ajuste, type Conta, type Item, type LinhaOrcamento, type LinhaPedido, type SaldoInicial, type TipoFluxo,
 } from '@/lib/fluxoCaixa'
 import type { SessionPayload } from '@/types/database'
@@ -58,7 +58,7 @@ async function carregar(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projet
     todas((a, b) => db.from(tabela)
       .select(`id, pedido_id, data_vencimento, data_pagamento, valor_pagar, valor_pagamento, extrato_lancamento_id, ${status}, ${benef}, ${pedido}(empresa, categoria, ${parte}, status, cancelado)`)
       .eq('projeto_id', projetoId).order('id').range(a, b)),
-    todas((a, b) => db.from(pedido).select('id, status').eq('projeto_id', projetoId)
+    todas((a, b) => db.from(pedido).select(`id, status, valor_pedido, empresa, categoria, ${parte}, data_solicitacao`).eq('projeto_id', projetoId)
       .in('status', EM_ABERTO).not('cancelado', 'is', true).order('id').range(a, b)),
     todas((a, b) => db.from(fluxo).select(`pedido_id, mes, ano, valor_referente, empresa, categoria, ${parte}, ${benef}`)
       .eq('projeto_id', projetoId).order('id').range(a, b)),
@@ -92,6 +92,12 @@ async function carregar(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projet
     categoria: (l.categoria ?? '') as string,
   }))
 
+  const comFluxo = new Set(linhas.map(l => l.pedido_id as number))
+  doPedido.push(...linhasSemFluxo(pedidos.map(p => ({
+    pedido_id: p.id as number, valor: Number(p.valor_pedido), status: p.status as string, parte: (p[parte] ?? '') as string,
+    empresa: (p.empresa ?? '') as string, categoria: (p.categoria ?? '') as string, data: p.data_solicitacao as string | null,
+  })), comFluxo, lancadas))
+
   const a = itensDasContas(tipo, lancadas, hoje)
   const b = itensDosPedidos(tipo, doPedido, lancadoPorPedido(lancadas), hoje)
   const vinculadas = contas.map(c => c.extrato_lancamento_id as number | null).filter((x): x is number => x != null)
@@ -108,10 +114,11 @@ export async function carregarFluxo(s: SessionPayload) {
       .eq('projeto_id', s.projetoId).order('id').range(a, b)),
   ])
   const dataDaLinha = new Map(extratos.linhas.map(l => [l.id, l.data]))
-  const [pagar, receber, orcamento] = await Promise.all([
+  const [pagar, receber, orcamento, orcamentoVendas] = await Promise.all([
     carregar(db, s.projetoId, 'pagar', hoje, dataDaLinha),
     carregar(db, s.projetoId, 'receber', hoje, dataDaLinha),
-    carregarOrcamento(db, s.projetoId),
+    carregarOrcamento(db, s.projetoId, 'pagar'),
+    carregarOrcamento(db, s.projetoId, 'receber'),
   ])
   // vale o último registro de cada tipo; os anteriores ficam como histórico
   const ultimo = (tipo: string): SaldoInicial | null => {
@@ -127,7 +134,7 @@ export async function carregarFluxo(s: SessionPayload) {
   const itens: Item[] = [...pagar.itens, ...receber.itens, ...itensDosAjustes(ajustes)].sort((x, y) => x.data.localeCompare(y.data))
   // ponytail: devolve todos os itens e quem chama filtra; agregar no banco se passar de dezenas de milhares de contas
   return {
-    hoje, itens, completo, ajustes, orcamento,
+    hoje, itens, completo, ajustes, orcamento, orcamentoVendas,
     saldoInicial: inicial && !completo ? { valor: 0, data: inicial.data } : inicial,
     saldoBanco: completo ? ultimo('saldo_banco') : null,
     periodos: extratos.periodos,
@@ -137,8 +144,10 @@ export async function carregarFluxo(s: SessionPayload) {
   }
 }
 
-async function carregarOrcamento(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projetoId: number): Promise<LinhaOrcamento[]> {
-  const orc = await todas((a, b) => db.from('controle_orcamento').select('empresa, categoria, mes, ano, valor_orcamento, saldo')
+const TABELA_ORCAMENTO = { pagar: 'controle_orcamento', receber: 'controle_orcamento_receita' } as const
+
+async function carregarOrcamento(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projetoId: number, lado: TipoConta): Promise<LinhaOrcamento[]> {
+  const orc = await todas((a, b) => db.from(TABELA_ORCAMENTO[lado]).select('empresa, categoria, mes, ano, valor_orcamento, saldo')
     .eq('projeto_id', projetoId).order('id').range(a, b))
   return orc.map(o => ({
     mes: `${o.ano}-${String(o.mes).padStart(2, '0')}`, valor: Number(o.valor_orcamento), saldo: Number(o.saldo),
@@ -146,18 +155,18 @@ async function carregarOrcamento(db: Awaited<ReturnType<typeof clienteDoUsuario>
   }))
 }
 
-// Aba Compras: contas, fluxo dos pedidos em aberto e orçamento de pagamentos (o RLS do usuário vale)
-export async function carregarCompras(s: SessionPayload) {
+// Abas Compras ('pagar') e Vendas ('receber'): contas, fluxo dos pedidos em aberto e orçamento (o RLS do usuário vale)
+export async function carregarVisao(s: SessionPayload, lado: TipoConta) {
   const db = await clienteDoUsuario(s)
   const hoje = hojeBrasilia()
-  const [pagar, orcamento, saldo] = await Promise.all([
-    carregar(db, s.projetoId, 'pagar', hoje, new Map()),
-    carregarOrcamento(db, s.projetoId),
+  const [dados, orcamento, saldo] = await Promise.all([
+    carregar(db, s.projetoId, lado, hoje, new Map()),
+    carregarOrcamento(db, s.projetoId, lado),
     createServerClient().from(TABELA).select('data').eq('projeto_id', s.projetoId).eq('tipo', 'saldo_inicial')
       .order('id', { ascending: false }).limit(1).maybeSingle(),
   ])
   if (saldo.error) throw new Error(saldo.error.message)
-  return { hoje, inicio: (saldo.data?.data as string | undefined) ?? null, contas: pagar.contas, linhas: pagar.doPedido, orcamento }
+  return { hoje, inicio: (saldo.data?.data as string | undefined) ?? null, contas: dados.contas, linhas: dados.doPedido, orcamento }
 }
 
 export type ErroSaldo = { erro: string; status: number }

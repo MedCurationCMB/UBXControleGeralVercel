@@ -1,6 +1,6 @@
 // node scripts/teste-fluxo-caixa.mts  (datas, sinais, pedido sem conta e saldo acumulado)
 import assert from 'node:assert/strict'
-import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, mesesSemExtrato, serie, aLancar, visaoCompras, pedidosDeCompra, itensDoOrcamento, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
+import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, mesesSemExtrato, serie, aLancar, visaoCompras, pedidosDeCompra, itensDoOrcamento, linhasSemFluxo, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
 
 const hoje = '2026-12-10'
 const conta = (o: Partial<Conta>): Conta => ({
@@ -81,5 +81,12 @@ assert.deepEqual(pedidosDeCompra(cc, ll).map(p => [p.pedido_id, p.valor, p.lanca
   [[9, 40, 0, 0, 0, 0, 0], [2, 300, 150, 100, 150, 50, 200]])
 
 assert.deepEqual(itensDoOrcamento(orc, hoje).map(i => [i.data, i.valor]), [['2026-12-31', -60]]) // saldo de novembro fica fora
+
+assert.deepEqual(itensDoOrcamento(orc, hoje, 'entrada').map(i => i.valor), [60])
+// pedido sem fluxo: mês do primeiro vencimento; sem conta, o da solicitação; com fluxo, não duplica
+const semFluxo = (o: { pedido_id: number }) => ({ valor: 80, status: 'Autorizado', parte: 'C', empresa: 'X', categoria: 'Y', data: '2026-10-09', ...o })
+assert.deepEqual(linhasSemFluxo([semFluxo({ pedido_id: 5 }), semFluxo({ pedido_id: 6 }), semFluxo({ pedido_id: 7 })], new Set([7]),
+  [conta({ pedido_id: 5, data_vencimento: '2027-01-10' }), conta({ pedido_id: 5, data_vencimento: '2026-12-10' })]).map(l => [l.pedido_id, l.mes, l.ano, l.valor]),
+  [[5, 12, 2026, 80], [6, 10, 2026, 80]])
 
 console.log('ok')

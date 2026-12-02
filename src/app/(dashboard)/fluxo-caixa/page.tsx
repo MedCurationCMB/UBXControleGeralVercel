@@ -16,13 +16,14 @@ interface Dados {
   antigos: { saida: number; entrada: number }
   completo: boolean
   orcamento: LinhaOrcamento[]
+  orcamentoVendas: LinhaOrcamento[]
   saldoBanco: SaldoInicial | null
   ajustes: Ajuste[]
   periodos: { de: string; ate: string }[]
   linhasSemConta: LinhaBanco[]
 }
 
-const LINHA_ORCAMENTO = { chave: 'orcamento', nome: '+ saldo do orçamento de compras', cor: '#eda100' }
+const LINHA_ORCAMENTO = { chave: 'orcamento', nome: '+ saldo dos orçamentos', cor: '#eda100' }
 const LINHAS: { chave: Camada; nome: string; cor: string }[] = [
   { chave: 'lancado', nome: 'Lançado', cor: '#2a78d6' },
   { chave: 'autorizado', nome: '+ pedidos autorizados', cor: '#008300' },
@@ -38,7 +39,7 @@ const unicos = (v: string[]) => [...new Set(v.filter(Boolean))].sort((a, b) => a
 export default function FluxoCaixaPage() {
   const [dados, setDados] = useState<Dados | null>(null)
   const [erro, setErro] = useState('')
-  const [aba, setAba] = useState<'fluxo' | 'compras' | 'conciliado'>('fluxo')
+  const [aba, setAba] = useState<'fluxo' | 'compras' | 'vendas' | 'conciliado'>('fluxo')
   const [deC, setDeC] = useState('')
   const [ateC, setAteC] = useState('')
   const [porMes, setPorMes] = useState(false)
@@ -99,10 +100,10 @@ export default function FluxoCaixaPage() {
   const pontos = useMemo(() => {
     if (!periodoOk) return []
     const base = serie(filtrados, recorte ? null : dados?.saldoInicial ?? null, desde, ate, porMes)
-    if (!comOrcamento || tipo === 'entrada') return base
-    // linha à parte: a previsão completa menos o orçamento que ainda não virou pedido
-    const orc = itensDoOrcamento(dados?.orcamento ?? [], dados!.hoje)
-      .filter(i => (!empresa || i.empresa === empresa) && (!categoria || i.categoria === categoria))
+    if (!comOrcamento) return base
+    // linha à parte: a previsão completa mais o orçamento de vendas e menos o de compras que ainda não viraram pedido
+    const orc = [...itensDoOrcamento(dados!.orcamento, dados!.hoje, 'saida'), ...itensDoOrcamento(dados!.orcamentoVendas, dados!.hoje, 'entrada')]
+      .filter(i => (!tipo || i.tipo === tipo) && (!empresa || i.empresa === empresa) && (!categoria || i.categoria === categoria))
     const acumulado = new Map(serie(orc, null, desde, ate, porMes).map(p => [p.data, p.lancado]))
     return base.map(p => ({ ...p, orcamento: Math.round((p.pendente + (acumulado.get(p.data) ?? 0)) * 100) / 100 }))
   }, [filtrados, recorte, dados, desde, ate, porMes, periodoOk, comOrcamento, tipo, empresa, categoria])
@@ -129,7 +130,7 @@ export default function FluxoCaixaPage() {
       </div>
 
       <div className="flex flex-wrap gap-1">
-        {([['fluxo', 'Fluxo de Caixa'], ['compras', 'Compras'], ['conciliado', 'Fluxo Conciliado']] as const)
+        {([['fluxo', 'Fluxo de Caixa'], ['compras', 'Compras'], ['vendas', 'Vendas'], ['conciliado', 'Fluxo Conciliado']] as const)
           .filter(([id]) => id !== 'conciliado' || dados.completo).map(([id, nome]) => (
             <button key={id} onClick={() => setAba(id)} className={aba === id ? 'btn-primary text-sm' : 'btn-secondary text-sm'}>{nome}</button>
           ))}
@@ -142,7 +143,7 @@ export default function FluxoCaixaPage() {
         {dados.completo && <> <Link href="/projetos" className="text-primary-700 underline">Alterar em Projetos e Acessos</Link></>}
       </p>
 
-      {aba === 'compras' ? <Compras /> : <>
+      {aba === 'compras' || aba === 'vendas' ? <Compras key={aba} vendas={aba === 'vendas'} /> : <>
       <div className="card p-5">
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <label className="text-xs text-slate-500">De
@@ -180,7 +181,7 @@ export default function FluxoCaixaPage() {
         {aba === 'fluxo' ? (
           <label className="flex items-center gap-2 mt-2 text-sm text-slate-700">
             <input type="checkbox" checked={comOrcamento} onChange={e => setComOrcamento(e.target.checked)} />
-            Mostrar linha com o saldo do orçamento de compras (sem pedido, do mês atual em diante)
+            Mostrar linha com o saldo dos orçamentos de vendas e de compras (sem pedido, do mês atual em diante)
           </label>
         ) : (
           <div className="flex gap-1 mt-3">
@@ -223,7 +224,7 @@ export default function FluxoCaixaPage() {
                 <Tooltip itemSorter={i => ordem(i.dataKey)} labelFormatter={d => (porMes ? rotulo(String(d)) : dataBr(String(d)))} formatter={v => brl(Number(v))} />
                 <Legend itemSorter={i => ordem(i.dataKey)} />
                 <ReferenceLine y={0} stroke="#8793A6" />
-                {[...LINHAS, ...(comOrcamento && tipo !== 'entrada' ? [LINHA_ORCAMENTO] : [])].map(l => (
+                {[...LINHAS, ...(comOrcamento ? [LINHA_ORCAMENTO] : [])].map(l => (
                   <Line key={l.chave} dataKey={l.chave} name={l.nome} stroke={l.cor} strokeWidth={2} dot={porMes} isAnimationActive={false} />
                 ))}
               </LineChart>

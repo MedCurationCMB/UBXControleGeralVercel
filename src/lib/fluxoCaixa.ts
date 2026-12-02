@@ -147,7 +147,7 @@ export function mesesSemExtrato(periodos: { de: string; ate: string }[], de: str
   return out
 }
 
-// ---- Visão de Compras (por mês): a escadinha orçado > pedido > aprovado > lançado > pago ----
+// ---- Visões de Compras e de Vendas (por mês): a escadinha orçado > pedido > aprovado > lançado > pago/recebido ----
 
 export interface LinhaOrcamento { mes: string; valor: number; saldo: number; empresa: string; categoria: string } // mes: 'AAAA-MM'
 export const SERIES_COMPRAS = ['orcado', 'saldoOrcamento', 'aprovado', 'naoAprovado', 'lancado', 'pago', 'aLancar', 'aPagarLancado', 'aPagarTotal'] as const
@@ -252,11 +252,32 @@ export function pedidosDeCompra(contas: Conta[], linhas: LinhaPedido[]): PedidoC
   return [...m.values()].sort((a, b) => b.pedido_id - a.pedido_id)
 }
 
-// Saldo do orçamento de compras como saída possível (linha à parte no Fluxo de Caixa): último dia do mês,
-// só do mês atual em diante; o que sobrou de meses passados fica fora.
-export const itensDoOrcamento = (orcamento: LinhaOrcamento[], hoje: string): Item[] => orcamento
+// Saldo do orçamento como saída (compras) ou entrada (vendas) possível, linha à parte no Fluxo de Caixa:
+// último dia do mês, só do mês atual em diante; o que sobrou de meses passados fica fora.
+export const itensDoOrcamento = (orcamento: LinhaOrcamento[], hoje: string, tipo: TipoFluxo = 'saida'): Item[] => orcamento
   .filter(o => o.saldo > 0 && o.mes >= hoje.slice(0, 7))
   .map(o => ({
     data: new Date(Date.UTC(Number(o.mes.slice(0, 4)), Number(o.mes.slice(5)), 0)).toISOString().slice(0, 10),
-    tipo: 'saida', valor: -o.saldo, camada: 'lancado', situacao: 'Previsto', empresa: o.empresa, categoria: o.categoria, parte: '', pedido_id: null,
+    tipo, valor: sinal(tipo, o.saldo), camada: 'lancado', situacao: 'Previsto', empresa: o.empresa, categoria: o.categoria, parte: '', pedido_id: null,
   }))
+
+export interface PedidoSemFluxo {
+  pedido_id: number; valor: number; status: string; parte: string; empresa: string; categoria: string
+  data: string | null // data da solicitação
+}
+
+// Pedido sem linha de fluxo (lançamento direto, fluxo 3): vira uma linha com o valor do pedido,
+// no mês do primeiro vencimento das contas dele; sem conta, no mês da solicitação.
+export function linhasSemFluxo(pedidos: PedidoSemFluxo[], comFluxo: Set<number>, contas: Conta[]): LinhaPedido[] {
+  const vencimento = new Map<number, string>()
+  for (const c of contas) {
+    const d = dia(c.data_vencimento) ?? dia(c.data_pagamento)
+    const atual = c.pedido_id == null ? undefined : vencimento.get(c.pedido_id)
+    if (c.pedido_id != null && d && (!atual || d < atual)) vencimento.set(c.pedido_id, d)
+  }
+  return pedidos.flatMap(({ data, ...p }) => {
+    const quando = vencimento.get(p.pedido_id) ?? data
+    if (comFluxo.has(p.pedido_id) || !quando || !(p.valor > 0)) return []
+    return [{ ...p, ano: Number(quando.slice(0, 4)), mes: Number(quando.slice(5, 7)) }]
+  })
+}
