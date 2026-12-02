@@ -1,6 +1,6 @@
 // node scripts/teste-fluxo-caixa.mts  (datas, sinais, pedido sem conta e saldo acumulado)
 import assert from 'node:assert/strict'
-import { itensDasContas, itensDosPedidos, serie, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
+import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, serie, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
 
 const hoje = '2026-12-10'
 const conta = (o: Partial<Conta>): Conta => ({
@@ -47,5 +47,17 @@ assert.equal(serie(itens, { valor: 1000, data: '2026-12-03' }, '2026-12-01', '20
 assert.equal(serie(itens, { valor: 1000, data: '2026-12-03' }, '2026-12-10', '2026-12-31', false)[0].lancado, 820)
 const meses = serie(itens, null, '2026-12-01', '2027-02-28', true)
 assert.deepEqual(meses.map(m => [m.data, m.pendente]), [['2026-12-31', 130], ['2027-01-31', 130], ['2027-02-28', 180]])
+
+// conciliado: só conta realizada com linha do extrato; ajuste entra no saldo do sistema
+const k = itensDasContas('saida', [
+  conta({ status: 3, valor_pagamento: 90, data_pagamento: '2026-12-02', conciliado: '2026-12-03' }),
+  conta({ status: 3, valor_pagamento: 10, data_pagamento: '2026-12-04' }),
+  conta({ conciliado: '2026-12-03' }), // em aberto: não é conciliado
+], hoje).itens
+assert.deepEqual(k.map(i => i.conciliado), ['2026-12-03', undefined, undefined])
+const comAjuste = [...k, ...itensDosAjustes([{ data: '2026-12-05', valor: -7.5, motivo: 'tarifa', usuario: 'a', criado_em: '' }])]
+assert.equal(saldoDoSistema(comAjuste, { valor: 1000, data: '2026-12-01' }, '2026-12-31'), 892.5) // a conta em aberto fica fora
+assert.equal(saldoDoSistema(comAjuste, { valor: 1000, data: '2026-12-03' }, '2026-12-04'), 990)
+assert.equal(saldoDoSistema(comAjuste, null, '2026-12-04'), -100)
 
 console.log('ok')

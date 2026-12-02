@@ -2,7 +2,7 @@
 // Entrada é positiva, saída é negativa.
 
 export type Camada = 'lancado' | 'autorizado' | 'pendente'
-export type Situacao = 'Realizado' | 'Previsto' | 'Atrasado'
+export type Situacao = 'Realizado' | 'Previsto' | 'Atrasado' | 'Ajuste'
 export type TipoFluxo = 'entrada' | 'saida'
 
 export interface Item {
@@ -16,6 +16,7 @@ export interface Item {
   parte: string
   pedido_id: number | null
   antigo?: string // 'MM/AAAA': pedido sem conta de mês que já passou; só entra se o usuário marcar na tela
+  conciliado?: string // conta realizada vinculada ao extrato: data da linha do banco
 }
 
 export interface Conta {
@@ -29,6 +30,7 @@ export interface Conta {
   empresa: string
   categoria: string
   pedido_encerrado: boolean // pedido cancelado ou não autorizado
+  conciliado?: string | null // data da linha do extrato vinculada
 }
 
 export interface LinhaPedido {
@@ -61,6 +63,7 @@ export function itensDasContas(tipo: TipoFluxo, contas: Conta[], hoje: string) {
       valor: sinal(tipo, Number((paga ? c.valor_pagamento ?? c.valor_pagar : c.valor_pagar) ?? 0)),
       situacao: paga ? 'Realizado' : atrasada ? 'Atrasado' : 'Previsto',
       empresa: c.empresa, categoria: c.categoria, parte: c.parte, pedido_id: c.pedido_id,
+      ...(paga && c.conciliado && { conciliado: c.conciliado.slice(0, 10) }),
     })
   }
   return { itens, semData }
@@ -117,4 +120,19 @@ export function serie(itens: Item[], saldo: SaldoInicial | null, de: string, ate
     else pontos.push(ponto)
   }
   return pontos
+}
+
+export interface Ajuste { data: string; valor: number; motivo: string; usuario: string; criado_em: string }
+
+// Ajuste de saldo: entra no fluxo na data dele. Não conta como conciliado.
+export const itensDosAjustes = (ajustes: Ajuste[]): Item[] => ajustes.map(a => ({
+  data: a.data, tipo: a.valor < 0 ? 'saida' : 'entrada', valor: a.valor, camada: 'lancado', situacao: 'Ajuste',
+  empresa: '', categoria: '', parte: a.motivo, pedido_id: null,
+}))
+
+// Saldo do sistema no fim do dia `ate`: saldo inicial + contas realizadas + ajustes. Sem saldo inicial, parte de 0 e soma tudo.
+export function saldoDoSistema(itens: Item[], inicial: SaldoInicial | null, ate: string) {
+  const soma = itens.reduce((s, i) =>
+    (i.situacao === 'Realizado' || i.situacao === 'Ajuste') && i.data >= (inicial?.data ?? '') && i.data <= ate ? s + i.valor : s, inicial?.valor ?? 0)
+  return Math.round(soma * 100) / 100
 }

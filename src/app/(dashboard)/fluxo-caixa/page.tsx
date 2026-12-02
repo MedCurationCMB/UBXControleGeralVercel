@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from 'recharts'
-import { serie, type Camada, type Item, type SaldoInicial } from '@/lib/fluxoCaixa'
+import { serie, type Ajuste, type Camada, type Item, type SaldoInicial } from '@/lib/fluxoCaixa'
+import Conciliado, { type LinhaBanco } from './Conciliado'
+import { brl, curto, dataBr } from './formato'
 
 interface Dados {
   hoje: string
@@ -10,6 +12,11 @@ interface Dados {
   saldoInicial: SaldoInicial | null
   semData: number
   antigos: { saida: number; entrada: number }
+  completo: boolean
+  saldoBanco: SaldoInicial | null
+  ajustes: Ajuste[]
+  periodos: { de: string; ate: string }[]
+  linhasSemConta: LinhaBanco[]
 }
 
 const LINHAS: { chave: Camada; nome: string; cor: string }[] = [
@@ -21,15 +28,15 @@ const ORIGEM: Record<Camada, string> = { lancado: 'Conta lançada', autorizado: 
 const ordem = (dataKey: unknown) => LINHAS.findIndex(l => l.chave === dataKey)
 const POR_PAGINA = 100
 
-const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-const curto = (v: number) => v.toLocaleString('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
-const dataBr = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
 const diaMes = (ano: number, mes: number, dia: number) => new Date(Date.UTC(ano, mes, dia)).toISOString().slice(0, 10)
 const unicos = (v: string[]) => [...new Set(v.filter(Boolean))].sort((a, b) => a.localeCompare(b))
 
 export default function FluxoCaixaPage() {
   const [dados, setDados] = useState<Dados | null>(null)
   const [erro, setErro] = useState('')
+  const [aba, setAba] = useState<'fluxo' | 'conciliado'>('fluxo')
+  const [deC, setDeC] = useState('')
+  const [ateC, setAteC] = useState('')
   const [porMes, setPorMes] = useState(false)
   const [comAntigos, setComAntigos] = useState(false)
   const [de, setDe] = useState('')
@@ -54,6 +61,9 @@ export default function FluxoCaixaPage() {
     const [ano, mes] = (d.hoje as string).split('-').map(Number)
     setDe(v => v || diaMes(ano, mes - 1, 1))
     setAte(v => v || diaMes(ano, mes + 3, 0))
+    // aba conciliada: do primeiro extrato (ou 3 meses atrás) até hoje
+    setDeC(v => v || (d.periodos[0]?.de ?? diaMes(ano, mes - 4, 1)))
+    setAteC(v => v || d.hoje)
     setSaldoValor(d.saldoInicial ? String(d.saldoInicial.valor) : '')
     setSaldoData(d.saldoInicial?.data ?? d.hoje)
   }, [])
@@ -61,17 +71,23 @@ export default function FluxoCaixaPage() {
   useEffect(() => { carregar() }, [carregar])
   useEffect(() => { setPagina(0) }, [de, ate, tipo, empresa, categoria, situacao, busca, comAntigos])
 
-  const salvarSaldo = async () => {
-    setAviso('')
+  // Grava saldo inicial, saldo do banco ou ajuste; devolve a mensagem de erro, se houver
+  const salvar = async (corpo: { tipo: string; data: string; valor: number; motivo?: string }) => {
     const r = await fetch('/api/fluxo-caixa', {
-      method: 'PUT',
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ valor: saldoValor === '' ? 0 : Number(saldoValor), data: saldoData }),
+      body: JSON.stringify(corpo),
     })
     const d = await r.json().catch(() => ({}))
-    if (!r.ok) return setAviso(d.error ?? 'Erro ao salvar o saldo')
+    if (!r.ok) return (d.error ?? 'Erro ao salvar') as string
     await carregar()
-    setAviso('Saldo inicial salvo.')
+    return null
+  }
+
+  const salvarSaldo = async () => {
+    setAviso('')
+    const erro = await salvar({ tipo: 'saldo_inicial', data: saldoData, valor: saldoValor === '' ? 0 : Number(saldoValor) })
+    setAviso(erro ?? 'Saldo inicial salvo.')
   }
 
   // Antigos, centro, categoria e tipo valem para o gráfico e a tabela; situação e busca, só para a tabela.
@@ -108,7 +124,15 @@ export default function FluxoCaixaPage() {
         <p className="page-subtitle">Recebimentos e pagamentos por dia, com o saldo acumulado.</p>
       </div>
 
-      <div className="card p-5">
+      {dados.completo && (
+        <div className="flex flex-wrap gap-1">
+          {([['fluxo', 'Fluxo de Caixa'], ['conciliado', 'Fluxo Conciliado']] as const).map(([id, nome]) => (
+            <button key={id} onClick={() => setAba(id)} className={aba === id ? 'btn-primary text-sm' : 'btn-secondary text-sm'}>{nome}</button>
+          ))}
+        </div>
+      )}
+
+      {dados.completo && <div className="card p-5">
         <p className="text-sm font-medium text-slate-700 mb-2">Saldo inicial</p>
         <div className="flex flex-wrap items-end gap-3">
           <label className="text-xs text-slate-500">Valor (R$)
@@ -124,15 +148,15 @@ export default function FluxoCaixaPage() {
               : 'Não informado: o saldo começa em 0 no início do período.')}
           </span>
         </div>
-      </div>
+      </div>}
 
       <div className="card p-5">
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <label className="text-xs text-slate-500">De
-            <input type="date" className="input mt-1" value={de} onChange={e => setDe(e.target.value)} />
+            <input type="date" className="input mt-1" value={aba === 'fluxo' ? de : deC} onChange={e => (aba === 'fluxo' ? setDe : setDeC)(e.target.value)} />
           </label>
           <label className="text-xs text-slate-500">Até
-            <input type="date" className="input mt-1" value={ate} onChange={e => setAte(e.target.value)} />
+            <input type="date" className="input mt-1" value={aba === 'fluxo' ? ate : ateC} onChange={e => (aba === 'fluxo' ? setAte : setAteC)(e.target.value)} />
           </label>
           <label className="text-xs text-slate-500">Tipo
             <select className="input mt-1" value={tipo} onChange={e => setTipo(e.target.value)}>
@@ -154,12 +178,29 @@ export default function FluxoCaixaPage() {
             </select>
           </label>
         </div>
-        <label className="flex items-center gap-2 mt-3 text-sm text-slate-700">
-          <input type="checkbox" checked={comAntigos} onChange={e => setComAntigos(e.target.checked)} />
-          Considerar pedidos antigos sem conta lançada (entram hoje)
-        </label>
+        {aba === 'fluxo' ? (
+          <label className="flex items-center gap-2 mt-3 text-sm text-slate-700">
+            <input type="checkbox" checked={comAntigos} onChange={e => setComAntigos(e.target.checked)} />
+            Considerar pedidos antigos sem conta lançada (entram hoje)
+          </label>
+        ) : (
+          <div className="flex gap-1 mt-3">
+            {[false, true].map(m => (
+              <button key={String(m)} onClick={() => setPorMes(m)} className={porMes === m ? 'btn-primary text-sm' : 'btn-secondary text-sm'}>
+                {m ? 'Por mês' : 'Por dia'}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
+      {aba === 'conciliado' ? (
+        <Conciliado
+          hoje={dados.hoje} itens={dados.itens} filtrados={filtrados} linhasSemConta={dados.linhasSemConta}
+          periodos={dados.periodos} saldoInicial={dados.saldoInicial} saldoBanco={dados.saldoBanco} ajustes={dados.ajustes}
+          de={deC} ate={ateC} porMes={porMes} salvar={salvar}
+        />
+      ) : <>
       <div className="card p-5">
         <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
           <p className="text-sm font-medium text-slate-700">{recorte ? 'Movimento acumulado (com filtro, sem saldo inicial)' : 'Saldo acumulado'}</p>
@@ -208,6 +249,7 @@ export default function FluxoCaixaPage() {
             <option>Realizado</option>
             <option>Previsto</option>
             <option>Atrasado</option>
+            <option>Ajuste</option>
           </select>
           <input className="input max-w-xs" placeholder="Fornecedor, cliente ou nº do pedido" value={busca} onChange={e => setBusca(e.target.value)} />
           <span className="text-sm text-slate-600 ml-auto">
@@ -237,7 +279,7 @@ export default function FluxoCaixaPage() {
                   <td className="table-cell">{i.empresa}</td>
                   <td className="table-cell">{i.categoria}</td>
                   <td className="table-cell">{i.pedido_id ? `#${i.pedido_id}` : '—'}</td>
-                  <td className="table-cell">{ORIGEM[i.camada]}{i.antigo && ` de ${i.antigo}`}</td>
+                  <td className="table-cell">{i.situacao === 'Ajuste' ? 'Ajuste de saldo' : ORIGEM[i.camada]}{i.antigo && ` de ${i.antigo}`}</td>
                   <td className="table-cell">{i.situacao}</td>
                   <td className={`table-cell text-right whitespace-nowrap ${i.valor < 0 ? 'text-red-600' : 'text-green-700'}`}>{brl(i.valor)}</td>
                 </tr>
@@ -253,6 +295,7 @@ export default function FluxoCaixaPage() {
           </div>
         )}
       </div>
+      </>}
     </div>
   )
 }
