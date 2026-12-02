@@ -8,7 +8,7 @@ import {
   BarChart3, CheckSquare, Search, FileText, FolderOpen,
   ShoppingCart, Banknote, ClipboardList, CreditCard, Users,
   Building2, Landmark, FileSignature, ShieldCheck, BookOpen,
-  TrendingUp, TrendingDown, Tag,
+  TrendingUp, TrendingDown, Tag, LineChart,
 } from 'lucide-react'
 
 interface NavCard {
@@ -71,6 +71,10 @@ const sections: Section[] = [
     ],
   },
   {
+    title: 'Fluxo de Caixa',
+    columns: [[{ label: 'Fluxo de Caixa', href: '/fluxo-caixa', icon: LineChart }]],
+  },
+  {
     title: 'Conciliação',
     columns: [[{ label: 'Conciliação Bancária', href: '/extratos-bancarios', icon: Landmark }]],
   },
@@ -117,7 +121,7 @@ export default function AtalhosPage() {
   const { session } = useSession()
   const modulo = session?.modulo ?? null
   const secoesVisiveis = sections.filter(s =>
-    (s.title !== 'Conciliação' || !modulo) && (s.title !== 'Módulo de Pagamentos' || veModulo(modulo, 'pagamentos')) && (s.title !== 'Módulo de Recebimentos' || veModulo(modulo, 'recebimentos')))
+    (s.title !== 'Conciliação' || !modulo) && (s.title !== 'Fluxo de Caixa' || (!modulo && session != null && session.hierarquia !== 'user')) && (s.title !== 'Módulo de Pagamentos' || veModulo(modulo, 'pagamentos')) && (s.title !== 'Módulo de Recebimentos' || veModulo(modulo, 'recebimentos')))
   return (
     <div className="space-y-8">
       <div>

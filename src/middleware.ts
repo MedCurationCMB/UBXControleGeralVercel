@@ -6,7 +6,7 @@ import type { Modulo } from '@/lib/modulos'
 
 const PUBLIC_ROUTES = ['/login', '/recuperar-senha', '/api/auth/login', '/api/auth/cadastro', '/api/auth/recuperar-senha', '/.well-known', '/api/oauth', '/api/mcp', '/anexar', '/api/anexar', '/baixar']
 // /api/oauth, /api/mcp e /anexar cuidam da própria autenticação (login do UBX no authorize; Bearer no mcp; token assinado no link de upload)
-const ADMIN_ROUTES = ['/admin', '/api/admin', '/projetos']
+const ADMIN_ROUTES = ['/admin', '/api/admin', '/projetos', '/fluxo-caixa', '/api/fluxo-caixa']
 const OWNER_ROUTES: string[] = ['/relatorios', '/api/relatorios'] // rotas exclusivas do owner
 
 // Rotas de cada módulo (perfis Pagamento/Recebimento só entram nas do próprio módulo) e rotas só do perfil sem módulo.
@@ -16,7 +16,7 @@ const ROTAS_MODULO: Record<Modulo, string[]> = {
   pagamentos: ['/pagamentos', '/api/pedidos', '/api/controle-pagamentos', '/api/orcamentos', '/api/fornecedores', '/api/remessa', '/api/email', '/api/modelos-contrato'],
   recebimentos: ['/recebimentos', '/api/pedidos-receita', '/api/controle-recebimentos', '/api/orcamentos-receita', '/api/clientes'],
 }
-const ROTAS_SEM_MODULO = ['/extratos-bancarios', '/api/extratos-bancarios', '/admin', '/api/admin', '/projetos']
+const ROTAS_SEM_MODULO = ['/extratos-bancarios', '/api/extratos-bancarios', '/admin', '/api/admin', '/projetos', '/fluxo-caixa', '/api/fluxo-caixa']
 // Perfil restrito a alguns centros: rotas de servidor que ainda não filtram por centro (chave de serviço) ficam fechadas.
 const ROTAS_SO_TODOS_CENTROS = [
   '/api/remessa', '/api/email', '/api/pedidos/importar-lote', '/api/pedidos-receita/importar-lote', '/api/controle-pagamentos/importar-lote',

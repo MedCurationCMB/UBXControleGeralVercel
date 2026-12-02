@@ -14,7 +14,7 @@ import {
   LayoutDashboard, FileText, CheckSquare, Clock, PlusSquare,
   CreditCard, FolderOpen, Users, Building2, Tag, List,
   FileSignature, TrendingUp, TrendingDown, ShieldCheck,
-  Receipt, ClipboardList, ClipboardCheck, Layers, BarChart3, Landmark,
+  Receipt, ClipboardList, ClipboardCheck, Layers, BarChart3, Landmark, LineChart,
   ChevronRight, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search, X,
 } from 'lucide-react'
 
@@ -83,6 +83,12 @@ const navGroups: NavGroup[] = [
       { label: 'Orçamento', href: '/recebimentos/orcamento', icon: FileText },
       { label: 'Cadastros', href: '/recebimentos/cadastros', icon: List },
       { label: 'Contratos', href: '/recebimentos/modelos-contrato', icon: FileSignature, contrato: true },
+    ],
+  },
+  {
+    title: 'Fluxo de Caixa',
+    items: [
+      { label: 'Fluxo de Caixa', href: '/fluxo-caixa', icon: LineChart, adminOnly: true, semModuloOnly: true },
     ],
   },
   {
