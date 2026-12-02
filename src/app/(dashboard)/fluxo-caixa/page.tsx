@@ -31,6 +31,7 @@ export default function FluxoCaixaPage() {
   const [dados, setDados] = useState<Dados | null>(null)
   const [erro, setErro] = useState('')
   const [porMes, setPorMes] = useState(false)
+  const [comAntigos, setComAntigos] = useState(false)
   const [de, setDe] = useState('')
   const [ate, setAte] = useState('')
   const [tipo, setTipo] = useState('')
@@ -58,7 +59,7 @@ export default function FluxoCaixaPage() {
   }, [])
 
   useEffect(() => { carregar() }, [carregar])
-  useEffect(() => { setPagina(0) }, [de, ate, tipo, empresa, categoria, situacao, busca])
+  useEffect(() => { setPagina(0) }, [de, ate, tipo, empresa, categoria, situacao, busca, comAntigos])
 
   const salvarSaldo = async () => {
     setAviso('')
@@ -73,10 +74,10 @@ export default function FluxoCaixaPage() {
     setAviso('Saldo inicial salvo.')
   }
 
-  // Centro, categoria e tipo valem para o gráfico e a tabela; situação e busca, só para a tabela.
+  // Antigos, centro, categoria e tipo valem para o gráfico e a tabela; situação e busca, só para a tabela.
   const filtrados = useMemo(() => (dados?.itens ?? []).filter(i =>
-    (!tipo || i.tipo === tipo) && (!empresa || i.empresa === empresa) && (!categoria || i.categoria === categoria)
-  ), [dados, tipo, empresa, categoria])
+    (comAntigos || !i.antigo) && (!tipo || i.tipo === tipo) && (!empresa || i.empresa === empresa) && (!categoria || i.categoria === categoria)
+  ), [dados, comAntigos, tipo, empresa, categoria])
 
   // Saldo inicial é do projeto inteiro: com recorte, o gráfico mostra só o movimento acumulado.
   const recorte = !!(tipo || empresa || categoria)
@@ -153,6 +154,10 @@ export default function FluxoCaixaPage() {
             </select>
           </label>
         </div>
+        <label className="flex items-center gap-2 mt-3 text-sm text-slate-700">
+          <input type="checkbox" checked={comAntigos} onChange={e => setComAntigos(e.target.checked)} />
+          Considerar pedidos antigos sem conta lançada (entram hoje)
+        </label>
       </div>
 
       <div className="card p-5">
@@ -189,7 +194,7 @@ export default function FluxoCaixaPage() {
           <li>Contas vencidas em aberto entram hoje. Pedido sem conta lançada entra no último dia do mês dele.</li>
           {(dados.antigos.saida !== 0 || dados.antigos.entrada !== 0) && (
             <li className="text-amber-700">
-              Fora do fluxo: pedidos de meses anteriores sem conta lançada (a pagar {brl(Math.abs(dados.antigos.saida))}, a receber {brl(dados.antigos.entrada)}).
+              {comAntigos ? 'Incluídos no fluxo, em hoje' : 'Fora do fluxo'}: pedidos de meses anteriores sem conta lançada (a pagar {brl(Math.abs(dados.antigos.saida))}, a receber {brl(dados.antigos.entrada)}).
             </li>
           )}
           {dados.semData > 0 && <li className="text-amber-700">{dados.semData} conta(s) sem vencimento nem pagamento ficaram fora.</li>}
@@ -232,7 +237,7 @@ export default function FluxoCaixaPage() {
                   <td className="table-cell">{i.empresa}</td>
                   <td className="table-cell">{i.categoria}</td>
                   <td className="table-cell">{i.pedido_id ? `#${i.pedido_id}` : '—'}</td>
-                  <td className="table-cell">{ORIGEM[i.camada]}</td>
+                  <td className="table-cell">{ORIGEM[i.camada]}{i.antigo && ` de ${i.antigo}`}</td>
                   <td className="table-cell">{i.situacao}</td>
                   <td className={`table-cell text-right whitespace-nowrap ${i.valor < 0 ? 'text-red-600' : 'text-green-700'}`}>{brl(i.valor)}</td>
                 </tr>

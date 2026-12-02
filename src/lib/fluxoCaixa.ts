@@ -15,6 +15,7 @@ export interface Item {
   categoria: string
   parte: string
   pedido_id: number | null
+  antigo?: string // 'MM/AAAA': pedido sem conta de mês que já passou; só entra se o usuário marcar na tela
 }
 
 export interface Conta {
@@ -66,7 +67,8 @@ export function itensDasContas(tipo: TipoFluxo, contas: Conta[], hoje: string) {
 }
 
 // Pedidos que ainda não viraram conta (com conta, o valor já está em "lançado"). O pedido só guarda mês e ano:
-// entra no último dia do mês. Meses anteriores ao atual ficam fora do fluxo e são somados em `antigos`.
+// entra no último dia do mês. Meses anteriores ao atual: somados em `antigos` (aviso) e marcados no item,
+// datados de hoje, para a tela incluir quando o usuário pedir.
 export function itensDosPedidos(tipo: TipoFluxo, linhas: LinhaPedido[], comConta: Set<number>, hoje: string) {
   const itens: Item[] = []
   let antigos = 0
@@ -74,10 +76,13 @@ export function itensDosPedidos(tipo: TipoFluxo, linhas: LinhaPedido[], comConta
     if (comConta.has(l.pedido_id)) continue
     const data = new Date(Date.UTC(l.ano, l.mes, 0)).toISOString().slice(0, 10)
     const valor = sinal(tipo, l.valor)
-    if (data.slice(0, 7) < hoje.slice(0, 7)) { antigos += valor; continue }
+    const antigo = data.slice(0, 7) < hoje.slice(0, 7)
+    if (antigo) antigos += valor
     itens.push({
-      data, tipo, valor, camada: l.status === 'Autorizado' ? 'autorizado' : 'pendente', situacao: 'Previsto',
+      data: antigo ? hoje : data, tipo, valor, camada: l.status === 'Autorizado' ? 'autorizado' : 'pendente',
+      situacao: antigo ? 'Atrasado' : 'Previsto',
       empresa: l.empresa, categoria: l.categoria, parte: l.parte, pedido_id: l.pedido_id,
+      ...(antigo && { antigo: `${data.slice(5, 7)}/${data.slice(0, 4)}` }),
     })
   }
   return { itens, antigos }

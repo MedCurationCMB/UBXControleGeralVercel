@@ -31,10 +31,14 @@ const p = itensDosPedidos('entrada', [
   linha({ pedido_id: 1 }), // já tem conta: não soma de novo
   linha({ pedido_id: 4, mes: 11, valor: 70 }), // mês que já passou
 ], new Set([1]), hoje)
-assert.deepEqual(p.itens.map(i => [i.data, i.valor, i.camada]), [['2026-12-31', 500, 'autorizado'], ['2027-02-28', 50, 'pendente']])
+assert.deepEqual(p.itens.map(i => [i.data, i.valor, i.camada, i.antigo]), [
+  ['2026-12-31', 500, 'autorizado', undefined], ['2027-02-28', 50, 'pendente', undefined],
+  ['2026-12-10', 70, 'autorizado', '11/2026'], // antigo: marcado e datado de hoje
+])
 assert.equal(p.antigos, 70)
 
-const itens = [...c.itens, ...p.itens]
+// padrão da tela: sem os antigos
+const itens = [...c.itens, ...p.itens].filter(i => !i.antigo)
 const s = serie(itens, null, '2026-12-01', '2026-12-31', false)
 assert.equal(s.length, 31)
 assert.deepEqual(s.at(-1), { data: '2026-12-31', lancado: -370, autorizado: 130, pendente: 130 })
