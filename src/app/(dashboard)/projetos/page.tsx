@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Plus, Trash2, Pencil, Check, X, RefreshCw } from 'lucide-react'
 import { PERFIS, perfilValor, type Modulo, type Papel } from '@/lib/modulos'
 import Modal from '@/components/ui/Modal'
+import SaldoInicial from './SaldoInicial'
 
 interface Projeto { id: number; nome: string; ativo: boolean; membros: number }
 interface Membro { usuario_id: number; papel: Papel; modulo: Modulo | null; todos_centros: boolean; centros: number; username: string; email: string; status: string }
@@ -185,7 +186,7 @@ export default function ProjetosPage() {
                     </td>
                     <td className="table-cell">{p.membros}</td>
                     <td className="table-cell text-right whitespace-nowrap">
-                      <button onClick={() => setSelecionado(p.id)} className="btn-secondary text-xs mr-2">Gerenciar acessos</button>
+                      <button onClick={() => setSelecionado(p.id)} className="btn-secondary text-xs mr-2">Configurar</button>
                       <button onClick={() => setRenomeando({ id: p.id, nome: p.nome })} className="text-slate-400 hover:text-slate-700 p-1 mr-1" title="Renomear"><Pencil size={14} /></button>
                       <button onClick={() => alternarAtivo(p)} className="text-xs text-slate-500 hover:text-slate-800 underline">{p.ativo ? 'Desativar' : 'Reativar'}</button>
                     </td>
@@ -201,6 +202,8 @@ export default function ProjetosPage() {
           </div>
         </div>
       )}
+
+      {selecionado != null && <SaldoInicial projetoId={selecionado} nome={projetoSel?.nome ?? ''} />}
 
       <div className="card">
         <div className="flex items-center justify-between mb-3">

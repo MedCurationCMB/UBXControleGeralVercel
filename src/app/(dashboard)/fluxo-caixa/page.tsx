@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useMemo } from 'react'
+import Link from 'next/link'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from 'recharts'
 import { serie, type Ajuste, type Camada, type Item, type SaldoInicial } from '@/lib/fluxoCaixa'
 import Conciliado, { type LinhaBanco } from './Conciliado'
@@ -47,9 +48,6 @@ export default function FluxoCaixaPage() {
   const [situacao, setSituacao] = useState('')
   const [busca, setBusca] = useState('')
   const [pagina, setPagina] = useState(0)
-  const [saldoValor, setSaldoValor] = useState('')
-  const [saldoData, setSaldoData] = useState('')
-  const [aviso, setAviso] = useState('')
 
   const carregar = useCallback(async () => {
     setErro('')
@@ -57,21 +55,20 @@ export default function FluxoCaixaPage() {
     const d = await r.json().catch(() => ({}))
     if (!r.ok) return setErro(d.error ?? 'Erro ao carregar o fluxo de caixa')
     setDados(d)
-    // período padrão: mês atual e os três seguintes
+    // período padrão: da data do saldo inicial (ou do mês atual) até três meses à frente
     const [ano, mes] = (d.hoje as string).split('-').map(Number)
-    setDe(v => v || diaMes(ano, mes - 1, 1))
+    const inicio: string | undefined = d.saldoInicial?.data
+    setDe(v => v || (inicio ?? diaMes(ano, mes - 1, 1)))
     setAte(v => v || diaMes(ano, mes + 3, 0))
-    // aba conciliada: do primeiro extrato (ou 3 meses atrás) até hoje
-    setDeC(v => v || (d.periodos[0]?.de ?? diaMes(ano, mes - 4, 1)))
+    // aba conciliada: da data do saldo inicial (sem ela, do primeiro extrato ou 3 meses atrás) até hoje
+    setDeC(v => v || (inicio ?? d.periodos[0]?.de ?? diaMes(ano, mes - 4, 1)))
     setAteC(v => v || d.hoje)
-    setSaldoValor(d.saldoInicial ? String(d.saldoInicial.valor) : '')
-    setSaldoData(d.saldoInicial?.data ?? d.hoje)
   }, [])
 
   useEffect(() => { carregar() }, [carregar])
   useEffect(() => { setPagina(0) }, [de, ate, tipo, empresa, categoria, situacao, busca, comAntigos])
 
-  // Grava saldo inicial, saldo do banco ou ajuste; devolve a mensagem de erro, se houver
+  // Grava saldo do banco ou ajuste; devolve a mensagem de erro, se houver
   const salvar = async (corpo: { tipo: string; data: string; valor: number; motivo?: string }) => {
     const r = await fetch('/api/fluxo-caixa', {
       method: 'POST',
@@ -84,12 +81,6 @@ export default function FluxoCaixaPage() {
     return null
   }
 
-  const salvarSaldo = async () => {
-    setAviso('')
-    const erro = await salvar({ tipo: 'saldo_inicial', data: saldoData, valor: saldoValor === '' ? 0 : Number(saldoValor) })
-    setAviso(erro ?? 'Saldo inicial salvo.')
-  }
-
   // Antigos, centro, categoria e tipo valem para o gráfico e a tabela; situação e busca, só para a tabela.
   const filtrados = useMemo(() => (dados?.itens ?? []).filter(i =>
     (comAntigos || !i.antigo) && (!tipo || i.tipo === tipo) && (!empresa || i.empresa === empresa) && (!categoria || i.categoria === categoria)
@@ -97,17 +88,20 @@ export default function FluxoCaixaPage() {
 
   // Saldo inicial é do projeto inteiro: com recorte, o gráfico mostra só o movimento acumulado.
   const recorte = !!(tipo || empresa || categoria)
-  const periodoOk = !!de && !!ate && de <= ate && Date.parse(ate) - Date.parse(de) <= 1100 * 864e5
+  // Nada antes da data do saldo inicial aparece
+  const inicio = dados?.saldoInicial?.data ?? ''
+  const desde = de < inicio ? inicio : de
+  const periodoOk = !!de && !!ate && desde <= ate && Date.parse(ate) - Date.parse(desde) <= 1100 * 864e5
   const pontos = useMemo(
-    () => (periodoOk ? serie(filtrados, recorte ? null : dados?.saldoInicial ?? null, de, ate, porMes) : []),
-    [filtrados, recorte, dados, de, ate, porMes, periodoOk]
+    () => (periodoOk ? serie(filtrados, recorte ? null : dados?.saldoInicial ?? null, desde, ate, porMes) : []),
+    [filtrados, recorte, dados, desde, ate, porMes, periodoOk]
   )
 
   const linhas = useMemo(() => {
     const termo = busca.trim().toLowerCase()
-    return filtrados.filter(i => i.data >= de && i.data <= ate && (!situacao || i.situacao === situacao) &&
+    return filtrados.filter(i => i.data >= desde && i.data <= ate && (!situacao || i.situacao === situacao) &&
       (!termo || `${i.parte} ${i.pedido_id ?? ''}`.toLowerCase().includes(termo)))
-  }, [filtrados, de, ate, situacao, busca])
+  }, [filtrados, desde, ate, situacao, busca])
 
   const entradas = linhas.reduce((s, i) => s + (i.valor > 0 ? i.valor : 0), 0)
   const saidas = linhas.reduce((s, i) => s + (i.valor < 0 ? i.valor : 0), 0)
@@ -132,28 +126,17 @@ export default function FluxoCaixaPage() {
         </div>
       )}
 
-      {dados.completo && <div className="card p-5">
-        <p className="text-sm font-medium text-slate-700 mb-2">Saldo inicial</p>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="text-xs text-slate-500">Valor (R$)
-            <input type="number" step="0.01" className="input mt-1 w-44" placeholder="0,00" value={saldoValor} onChange={e => setSaldoValor(e.target.value)} />
-          </label>
-          <label className="text-xs text-slate-500">No início do dia
-            <input type="date" className="input mt-1 w-44" value={saldoData} onChange={e => setSaldoData(e.target.value)} />
-          </label>
-          <button onClick={salvarSaldo} className="btn-primary">Salvar saldo</button>
-          <span className="text-xs text-slate-500">
-            {aviso || (dados.saldoInicial
-              ? `Em uso: ${brl(dados.saldoInicial.valor)} em ${dataBr(dados.saldoInicial.data)}.`
-              : 'Não informado: o saldo começa em 0 no início do período.')}
-          </span>
-        </div>
-      </div>}
+      <p className="text-sm text-slate-600">
+        {dados.saldoInicial
+          ? `Fluxo a partir de ${dataBr(dados.saldoInicial.data)}${dados.completo ? `, com saldo inicial de ${brl(dados.saldoInicial.valor)}` : ''}.`
+          : 'Saldo inicial não informado: o saldo começa em 0 no início do período.'}
+        {dados.completo && <> <Link href="/projetos" className="text-primary-700 underline">Alterar em Projetos e Acessos</Link></>}
+      </p>
 
       <div className="card p-5">
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <label className="text-xs text-slate-500">De
-            <input type="date" className="input mt-1" value={aba === 'fluxo' ? de : deC} onChange={e => (aba === 'fluxo' ? setDe : setDeC)(e.target.value)} />
+            <input type="date" className="input mt-1" min={inicio || undefined} value={aba === 'fluxo' ? de : deC} onChange={e => (aba === 'fluxo' ? setDe : setDeC)(e.target.value)} />
           </label>
           <label className="text-xs text-slate-500">Até
             <input type="date" className="input mt-1" value={aba === 'fluxo' ? ate : ateC} onChange={e => (aba === 'fluxo' ? setAte : setAteC)(e.target.value)} />
@@ -198,7 +181,7 @@ export default function FluxoCaixaPage() {
         <Conciliado
           hoje={dados.hoje} itens={dados.itens} filtrados={filtrados} linhasSemConta={dados.linhasSemConta}
           periodos={dados.periodos} saldoInicial={dados.saldoInicial} saldoBanco={dados.saldoBanco} ajustes={dados.ajustes}
-          de={deC} ate={ateC} porMes={porMes} salvar={salvar}
+          de={deC < inicio ? inicio : deC} ate={ateC} porMes={porMes} salvar={salvar}
         />
       ) : <>
       <div className="card p-5">

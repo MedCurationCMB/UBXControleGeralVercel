@@ -110,10 +110,8 @@ export async function GET() {
   try {
     const [extratos, saldos] = await Promise.all([
       completo ? carregarExtratos(s.projetoId) : { periodos: [], linhas: [] },
-      completo
-        ? todas((a, b) => createServerClient().from(TABELA).select('tipo, data, valor, motivo, usuario, criado_em')
-          .eq('projeto_id', s.projetoId).order('id').range(a, b))
-        : [],
+      todas((a, b) => createServerClient().from(TABELA).select('tipo, data, valor, motivo, usuario, criado_em')
+        .eq('projeto_id', s.projetoId).order('id').range(a, b)),
     ])
     const dataDaLinha = new Map(extratos.linhas.map(l => [l.id, l.data]))
     const [pagar, receber] = await Promise.all([
@@ -125,7 +123,9 @@ export async function GET() {
       const r = saldos.filter(x => x.tipo === tipo).at(-1)
       return r ? { valor: Number(r.valor), data: r.data as string } : null
     }
-    const ajustes: Ajuste[] = saldos.filter(x => x.tipo === 'ajuste').map(x => ({
+    // quem vê só alguns centros usa a data de início, mas não recebe valores do projeto inteiro
+    const inicial = ultimo('saldo_inicial')
+    const ajustes: Ajuste[] = saldos.filter(x => completo && x.tipo === 'ajuste').map(x => ({
       data: x.data as string, valor: Number(x.valor), motivo: x.motivo as string, usuario: x.usuario as string, criado_em: x.criado_em as string,
     }))
     const vinculadas = new Set([...pagar.vinculadas, ...receber.vinculadas])
@@ -133,8 +133,8 @@ export async function GET() {
     // ponytail: manda todos os itens e a tela filtra; agregar no banco se passar de dezenas de milhares de contas
     return NextResponse.json({
       hoje, itens, completo, ajustes,
-      saldoInicial: ultimo('saldo_inicial'),
-      saldoBanco: ultimo('saldo_banco'),
+      saldoInicial: inicial && !completo ? { valor: 0, data: inicial.data } : inicial,
+      saldoBanco: completo ? ultimo('saldo_banco') : null,
       periodos: extratos.periodos,
       linhasSemConta: extratos.linhas.filter(l => !vinculadas.has(l.id)).sort((x, y) => x.data.localeCompare(y.data)),
       semData: pagar.semData + receber.semData,
@@ -145,13 +145,13 @@ export async function GET() {
   }
 }
 
-// Grava saldo inicial, saldo do banco ou ajuste. Só inclui: nada é editado nem apagado (correção = novo registro).
+// Grava saldo do banco ou ajuste (o saldo inicial é configurado em Projetos e Acessos). Só inclui: nada é editado nem apagado (correção = novo registro).
 export async function POST(req: NextRequest) {
   const s = await sessaoAdmin()
   if (!s || !veTudo(s)) return NextResponse.json({ error: 'Acesso restrito a administradores com todos os centros' }, { status: 403 })
   const { tipo, data, valor, motivo } = await req.json().catch(() => ({}))
   const erro = (m: string) => NextResponse.json({ error: m }, { status: 400 })
-  if (!['saldo_inicial', 'saldo_banco', 'ajuste'].includes(tipo)) return erro('Tipo inválido')
+  if (!['saldo_banco', 'ajuste'].includes(tipo)) return erro('Tipo inválido')
   if (typeof valor !== 'number' || !Number.isFinite(valor) || !/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || Number.isNaN(Date.parse(data))) {
     return erro('Informe o valor e a data')
   }

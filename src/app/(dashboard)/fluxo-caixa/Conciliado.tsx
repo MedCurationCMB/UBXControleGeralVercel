@@ -59,7 +59,7 @@ export default function Conciliado(p: Props) {
 
   const pontos = useMemo(() => {
     if (!periodoOk) return []
-    const noBanco = realizadas.filter(i => i.conciliado).map(i => ({ ...i, data: i.conciliado! }))
+    const noBanco = realizadas.filter(i => i.conciliado && i.data >= p.de).map(i => ({ ...i, data: i.conciliado! }))
     const conc = serie(noBanco, null, p.de, ate, p.porMes)
     return serie(realizadas, null, p.de, ate, p.porMes).map((r, n) => ({ data: r.data, realizado: r.lancado, conciliado: conc[n].lancado }))
   }, [periodoOk, realizadas, p.de, ate, p.porMes])
@@ -115,7 +115,7 @@ export default function Conciliado(p: Props) {
           <p className="text-sm text-slate-500">Informe o saldo do banco para comparar com o sistema.</p>
         ) : (
           <>
-            {!podeAjustar && <p className="text-sm text-amber-700">{p.saldoInicial ? 'O saldo inicial é de uma data posterior à do saldo do banco' : 'Sem saldo inicial informado: o sistema parte de 0'}. Informe o saldo inicial acima, com data anterior, para poder ajustar.</p>}
+            {!podeAjustar && <p className="text-sm text-amber-700">{p.saldoInicial ? 'O saldo inicial é de uma data posterior à do saldo do banco' : 'Sem saldo inicial informado: o sistema parte de 0'}. Informe em Projetos e Acessos um saldo inicial com data anterior para poder ajustar.</p>}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {([['Saldo no sistema', sistema], ['Saldo no banco', ref.valor], ['Diferença (banco − sistema)', diferenca]] as const).map(([nome, v]) => (
                 <div key={nome} className="border border-slate-200 rounded-lg p-3">
