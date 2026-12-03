@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { itensDoOrcamento, mesesSemExtrato, saldoDoSistema, serie, visaoCompras, type Item } from '@/lib/fluxoCaixa'
+import { estadosPorMes, itensDoOrcamento, mesesEntre, mesesSemExtrato, pedidosAntigos, saldoDoSistema, serie, type Item } from '@/lib/fluxoCaixa'
 import { carregarFluxo, carregarVisao, conferirSaldo, gravarSaldo, podeFluxo, veTudo, hojeBrasilia, type NovoSaldo } from '@/lib/fluxoCaixaDados'
 import { brl, falha, ok } from '@/lib/mcp/pedidos'
 import type { SessionPayload } from '@/types/database'
@@ -92,14 +92,14 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
     ].join('\n'))
   })
 
-  // Abas Compras e Vendas: a mesma escadinha, mudam os nomes e o lado
+  // Recortes Pagamentos e Recebimentos do Fluxo de Caixa: os mesmos cinco estados, mudam os nomes
   for (const v of [
-    { nome: 'consultar_compras', titulo: 'Compras', lado: 'pagar', aberto: 'a pagar lançado', feito: 'pago', total: 'A pagar total' },
-    { nome: 'consultar_vendas', titulo: 'Vendas', lado: 'receber', aberto: 'a receber lançado', feito: 'recebido', total: 'A receber total' },
+    { nome: 'consultar_compras', titulo: 'Pagamentos', lado: 'pagar', aberto: 'a pagar', feito: 'pago' },
+    { nome: 'consultar_vendas', titulo: 'Recebimentos', lado: 'receber', aberto: 'a receber', feito: 'recebido' },
   ] as const) {
     server.registerTool(v.nome, {
-      description: `Aba "${v.titulo}" do Fluxo de Caixa, por mês: orçado, saldo do orçamento, pedido (aprovado e não aprovado), a lançar, lançado, ${v.aberto}, ${v.feito} e ${v.total.toLowerCase()} (a lançar + ${v.aberto}). ` +
-        'O que está em aberto de meses passados entra no mês atual; saldo do orçamento só do mês atual em diante. Só administrador.',
+      description: `Recorte "${v.titulo}" do Fluxo de Caixa, por mês do pedido: orçado dividido em cinco estados que somam o orçado (saldo livre, em aprovação, aprovado a lançar, lançado ${v.aberto}, ${v.feito}), ` +
+        'além do que fica fora do orçamento (lançado direto) e das contas acima do valor do pedido. O que falta lançar de pedidos de meses anteriores aparece à parte. Só administrador.',
       inputSchema: {
         de: z.string().optional().describe('AAAA-MM'),
         ate: z.string().optional().describe('AAAA-MM'),
@@ -120,16 +120,18 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
       const passa = (x: { empresa: string; categoria: string }) => (!centro || x.empresa === centro) && (!categoria || x.categoria === categoria)
       const linhas = d.linhas.filter(passa)
       const ids = new Set(linhas.map(l => l.pedido_id))
-      const meses = visaoCompras(d.contas.filter(c => passa(c) || (c.pedido_id != null && ids.has(c.pedido_id))), linhas, d.orcamento.filter(passa), d.hoje, desde, fim)
+      const contas = d.contas.filter(c => passa(c) || (c.pedido_id != null && ids.has(c.pedido_id)))
+      const meses = estadosPorMes(contas, linhas, d.orcamento.filter(passa), mesesEntre(desde, fim))
+      const antigo = soma(pedidosAntigos(contas, linhas, d.hoje))
       return ok([
         `${v.titulo} — ${s.projetoNome}, de ${desde} a ${fim}.`,
         ...meses.flatMap(m => [
-          '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}:`,
-          `Orçado ${brl(m.orcado)} · saldo do orçamento ${brl(m.saldoOrcamento)}`,
-          `Pedido ${brl(m.aprovado + m.naoAprovado)} (aprovado ${brl(m.aprovado)}, não aprovado ${brl(m.naoAprovado)})`,
-          `A lançar ${brl(m.aLancar)} · lançado ${brl(m.lancado)} (${v.aberto} ${brl(m.aPagarLancado)}, ${v.feito} ${brl(m.pago)})`,
-          `${v.total} ${brl(m.aPagarTotal)}`,
+          '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}: orçado ${brl(m.orcado)}`,
+          `saldo livre ${brl(m.livre)} · em aprovação ${brl(m.emAprovacao)} · a lançar ${brl(m.aLancar)} · ${v.aberto} ${brl(m.aPagar)} · ${v.feito} ${brl(m.pago)}`,
+          `Total ${v.aberto} (a lançar + lançado): ${brl(m.aLancar + m.aPagar)}`,
+          ...(m.fora || m.excesso ? [`Fora do orçamento ${brl(m.fora)} · contas acima do pedido ${brl(m.excesso)}`] : []),
         ]),
+        ...(antigo ? ['', `A lançar em pedidos de meses anteriores (fora dos meses acima): ${brl(antigo)}.`] : []),
       ].join('\n'))
     })
   }

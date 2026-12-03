@@ -135,6 +135,10 @@ export async function carregarFluxo(s: SessionPayload) {
   // ponytail: devolve todos os itens e quem chama filtra; agregar no banco se passar de dezenas de milhares de contas
   return {
     hoje, itens, completo, ajustes, orcamento, orcamentoVendas,
+    lados: {
+      pagar: { contas: pagar.contas, linhas: pagar.doPedido },
+      receber: { contas: receber.contas, linhas: receber.doPedido },
+    },
     saldoInicial: inicial && !completo ? { valor: 0, data: inicial.data } : inicial,
     saldoBanco: completo ? ultimo('saldo_banco') : null,
     periodos: extratos.periodos,

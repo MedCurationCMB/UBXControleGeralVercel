@@ -42,6 +42,7 @@ export interface LinhaPedido {
   parte: string
   empresa: string
   categoria: string
+  direto?: boolean // pedido sem fluxo (lançamento direto): não consome orçamento
 }
 
 const sinal = (tipo: TipoFluxo, v: number) => (tipo === 'saida' ? -v : v)
@@ -147,12 +148,9 @@ export function mesesSemExtrato(periodos: { de: string; ate: string }[], de: str
   return out
 }
 
-// ---- Visões de Compras e de Vendas (por mês): a escadinha orçado > pedido > aprovado > lançado > pago/recebido ----
+// ---- Pedidos, contas e orçamento ----
 
 export interface LinhaOrcamento { mes: string; valor: number; saldo: number; empresa: string; categoria: string } // mes: 'AAAA-MM'
-export const SERIES_COMPRAS = ['orcado', 'saldoOrcamento', 'aprovado', 'naoAprovado', 'lancado', 'pago', 'aLancar', 'aPagarLancado', 'aPagarTotal'] as const
-export type SerieCompras = typeof SERIES_COMPRAS[number]
-export type MesCompras = { mes: string } & Record<SerieCompras, number>
 
 const mesDe = (l: { ano: number; mes: number }) => `${l.ano}-${String(l.mes).padStart(2, '0')}`
 const paga = (c: Conta) => c.status === 3 || c.valor_pagamento != null
@@ -181,77 +179,6 @@ export function aLancar(linhas: LinhaPedido[], lancado: Map<number, number>): Li
   return out
 }
 
-// Meses de `de` a `ate` ('AAAA-MM'). O que está em aberto de mês passado (a lançar e a pagar) entra no mês atual;
-// do orçamento, o saldo não usado de meses passados fica fora. Não aprovado = aguardando autorização ou ajuste.
-export function visaoCompras(contas: Conta[], linhas: LinhaPedido[], orcamento: LinhaOrcamento[], hoje: string, de: string, ate: string): MesCompras[] {
-  const meses = new Map<string, MesCompras>()
-  for (let m = de; m <= ate && meses.size < 60;) {
-    meses.set(m, { mes: m, ...Object.fromEntries(SERIES_COMPRAS.map(s => [s, 0])) } as MesCompras)
-    const [a, n] = m.split('-').map(Number)
-    m = new Date(Date.UTC(a, n, 1)).toISOString().slice(0, 7)
-  }
-  const atual = hoje.slice(0, 7)
-  const somar = (m: string, serie: SerieCompras, v: number) => {
-    const linha = meses.get(m)
-    if (linha) linha[serie] = cents(linha[serie] + v)
-  }
-  const emAberto = (m: string) => (m < atual ? atual : m)
-
-  for (const c of contas) {
-    const venc = dia(c.data_vencimento)
-    const quando = venc ?? dia(c.data_pagamento)
-    if (!quando || (!paga(c) && c.pedido_encerrado)) continue
-    somar(quando.slice(0, 7), 'lancado', Number(c.valor_pagar ?? 0))
-    if (paga(c)) somar((dia(c.data_pagamento) ?? quando).slice(0, 7), 'pago', Number(c.valor_pagamento ?? c.valor_pagar ?? 0))
-    else {
-      somar(emAberto(quando.slice(0, 7)), 'aPagarLancado', Number(c.valor_pagar ?? 0))
-      somar(emAberto(quando.slice(0, 7)), 'aPagarTotal', Number(c.valor_pagar ?? 0))
-    }
-  }
-  for (const l of linhas) somar(mesDe(l), l.status === 'Autorizado' ? 'aprovado' : 'naoAprovado', l.valor)
-  for (const l of aLancar(linhas, lancadoPorPedido(contas))) {
-    if (l.status !== 'Autorizado') continue
-    somar(emAberto(mesDe(l)), 'aLancar', l.valor)
-    somar(emAberto(mesDe(l)), 'aPagarTotal', l.valor)
-  }
-  for (const o of orcamento) {
-    somar(o.mes, 'orcado', o.valor)
-    if (o.mes >= atual) somar(o.mes, 'saldoOrcamento', Math.max(o.saldo, 0))
-  }
-  return [...meses.values()]
-}
-
-export interface PedidoCompra {
-  pedido_id: number; parte: string; empresa: string; categoria: string; aprovado: boolean; meses: string[]
-  valor: number; lancado: number; pago: number; aLancar: number; aPagarLancado: number; aPagarTotal: number
-}
-
-// Um pedido por linha, com a mesma conta da escadinha
-export function pedidosDeCompra(contas: Conta[], linhas: LinhaPedido[]): PedidoCompra[] {
-  const m = new Map<number, PedidoCompra>()
-  for (const l of linhas) {
-    const p = m.get(l.pedido_id) ?? {
-      pedido_id: l.pedido_id, parte: l.parte, empresa: l.empresa, categoria: l.categoria, aprovado: l.status === 'Autorizado',
-      meses: [], valor: 0, lancado: 0, pago: 0, aLancar: 0, aPagarLancado: 0, aPagarTotal: 0,
-    }
-    p.valor = cents(p.valor + l.valor)
-    p.meses.push(mesDe(l))
-    m.set(l.pedido_id, p)
-  }
-  for (const c of contas) {
-    const p = c.pedido_id == null ? undefined : m.get(c.pedido_id)
-    if (!p) continue
-    p.lancado = cents(p.lancado + Number(c.valor_pagar ?? 0))
-    if (paga(c)) p.pago = cents(p.pago + Number(c.valor_pagamento ?? c.valor_pagar ?? 0))
-    else p.aPagarLancado = cents(p.aPagarLancado + Number(c.valor_pagar ?? 0))
-  }
-  for (const p of m.values()) {
-    p.aLancar = p.aprovado ? Math.max(cents(p.valor - p.lancado), 0) : 0
-    p.aPagarTotal = cents(p.aLancar + p.aPagarLancado)
-  }
-  return [...m.values()].sort((a, b) => b.pedido_id - a.pedido_id)
-}
-
 // Saldo do orçamento como saída (compras) ou entrada (vendas) possível, linha à parte no Fluxo de Caixa:
 // último dia do mês, só do mês atual em diante; o que sobrou de meses passados fica fora.
 export const itensDoOrcamento = (orcamento: LinhaOrcamento[], hoje: string, tipo: TipoFluxo = 'saida'): Item[] => orcamento
@@ -278,6 +205,167 @@ export function linhasSemFluxo(pedidos: PedidoSemFluxo[], comFluxo: Set<number>,
   return pedidos.flatMap(({ data, ...p }) => {
     const quando = vencimento.get(p.pedido_id) ?? data
     if (comFluxo.has(p.pedido_id) || !quando || !(p.valor > 0)) return []
-    return [{ ...p, ano: Number(quando.slice(0, 4)), mes: Number(quando.slice(5, 7)) }]
+    return [{ ...p, ano: Number(quando.slice(0, 4)), mes: Number(quando.slice(5, 7)), direto: true }]
   })
+}
+
+// ---- Recorte Tudo ----
+
+// Os cinco estados de cada real, pelo mês do pedido/orçamento: livre + em aprovação + a lançar + a pagar + pago = orçado.
+// "Pago" e "a pagar" usam o valor da conta (juros não contam). Fora dos cinco: pedido que não consome orçamento
+// (lançado direto ou sem linha de orçamento) em `fora`, e conta acima do valor do pedido em `excesso`.
+export const ESTADOS = ['livre', 'emAprovacao', 'aLancar', 'aPagar', 'pago'] as const
+export type Estado = typeof ESTADOS[number]
+export type MesEstados = { mes: string; orcado: number; fora: number; excesso: number } & Record<Estado, number>
+
+export function mesesEntre(de: string, ate: string) {
+  const out: string[] = []
+  for (let m = de.slice(0, 7); m <= ate.slice(0, 7) && out.length < 60;) {
+    out.push(m)
+    const [a, n] = m.split('-').map(Number)
+    m = new Date(Date.UTC(a, n, 1)).toISOString().slice(0, 7)
+  }
+  return out
+}
+
+export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento: LinhaOrcamento[], meses: string[]): MesEstados[] {
+  const out = new Map(meses.map(mes => [mes, { mes, orcado: 0, livre: 0, emAprovacao: 0, aLancar: 0, aPagar: 0, pago: 0, fora: 0, excesso: 0 } as MesEstados]))
+  const somar = (mes: string, campo: Exclude<keyof MesEstados, 'mes'>, v: number) => {
+    const m = out.get(mes)
+    if (m) m[campo] = cents(m[campo] + v)
+  }
+  const comOrcamento = new Set<string>()
+  for (const o of orcamento) {
+    comOrcamento.add(`${o.empresa}|${o.categoria}|${o.mes}`)
+    somar(o.mes, 'orcado', o.valor)
+    somar(o.mes, 'livre', Math.max(o.saldo, 0))
+  }
+  const lancado = lancadoPorPedido(contas)
+  const pago = lancadoPorPedido(contas.filter(paga))
+  const antes = new Map<number, number>()
+  const ultimoMes = new Map<number, string>()
+  for (const l of [...linhas].sort((a, b) => a.ano - b.ano || a.mes - b.mes)) {
+    const mes = mesDe(l)
+    const ja = antes.get(l.pedido_id) ?? 0
+    antes.set(l.pedido_id, ja + l.valor)
+    ultimoMes.set(l.pedido_id, mes)
+    if (l.direto || !comOrcamento.has(`${l.empresa}|${l.categoria}|${mes}`)) somar(mes, 'fora', l.valor)
+    else if (l.status !== 'Autorizado') somar(mes, 'emAprovacao', l.valor)
+    else {
+      const coberto = (total: Map<number, number>) => Math.min(Math.max((total.get(l.pedido_id) ?? 0) - ja, 0), l.valor)
+      somar(mes, 'pago', coberto(pago))
+      somar(mes, 'aPagar', coberto(lancado) - coberto(pago))
+      somar(mes, 'aLancar', l.valor - coberto(lancado))
+    }
+  }
+  for (const [pedido, mes] of ultimoMes) somar(mes, 'excesso', Math.max((lancado.get(pedido) ?? 0) - antes.get(pedido)!, 0))
+  return [...out.values()]
+}
+
+export interface PontoCaixa { chave: string; saldo: number; faixa: [number, number] | null; orcamento: number | null }
+export interface BarraCaixa { chave: string; entradas: number; pago: number; lancado: number; aLancar: number; emAprovacao: number; liquido: number }
+export interface Atraso { valor: number; qtd: number; partes: number }
+
+// Linha de saldo, barras e indicadores do recorte Tudo, por datas de caixa. `itens` pode trazer os antigos: eles só
+// entram em `antigos` (aviso), nunca nos gráficos. Pontos: fim de cada mês, mais "hoje". Até hoje é o realizado; depois,
+// lançado + pedidos aprovados, com a faixa entre a menor e a maior das três previsões. O menor saldo é procurado dia a dia.
+export function resumoCaixa(itens: Item[], saldo: SaldoInicial | null, orcamento: Item[], hoje: string, de: string, ate: string) {
+  const base = saldo ?? { valor: 0, data: de }
+  const validos = itens.filter(i => !i.antigo)
+  const dias = serie(validos, base, de, ate, false)
+  const orc = new Map(serie(orcamento, null, de, ate, false).map(p => [p.data, p.lancado]))
+  const porData = new Map(dias.map(p => [p.data, p]))
+  const saldoHoje = saldoDoSistema(validos, base, hoje)
+
+  const pontos: PontoCaixa[] = []
+  const barras: BarraCaixa[] = []
+  const barra = (chave: string): BarraCaixa => ({ chave, entradas: 0, pago: 0, lancado: 0, aLancar: 0, emAprovacao: 0, liquido: 0 })
+  const noPeriodo = validos.filter(i => i.data >= (dias[0]?.data ?? de) && i.data <= ate)
+  const pontoHoje = () => {
+    pontos.push({ chave: 'hoje', saldo: saldoHoje, faixa: [saldoHoje, saldoHoje], orcamento: saldoHoje })
+    barras.push(barra('hoje'))
+  }
+  let temHoje = hoje < de || hoje > ate
+  for (const mes of mesesEntre(dias[0]?.data ?? de, ate)) {
+    if (!temHoje && mes >= hoje.slice(0, 7)) { pontoHoje(); temHoje = true }
+    const fimDoMes = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5)), 0)).toISOString().slice(0, 10)
+    const dia = fimDoMes < ate ? fimDoMes : ate
+    const p = porData.get(dia)
+    if (!p) continue
+    if (dia < hoje) {
+      pontos.push({ chave: mes, saldo: saldoDoSistema(validos, base, dia), faixa: null, orcamento: null })
+    } else {
+      const tres = [p.lancado, p.autorizado, p.pendente]
+      pontos.push({ chave: mes, saldo: p.autorizado, faixa: [Math.min(...tres), Math.max(...tres)], orcamento: cents(p.pendente + (orc.get(dia) ?? 0)) })
+    }
+    const b = barra(mes)
+    for (const i of noPeriodo) {
+      if (i.data.slice(0, 7) !== mes) continue
+      if (i.valor > 0) { if (i.camada !== 'pendente') b.entradas += i.valor; continue }
+      const campo = i.camada === 'pendente' ? 'emAprovacao' : i.camada === 'autorizado' ? 'aLancar' : i.situacao === 'Realizado' || i.situacao === 'Ajuste' ? 'pago' : 'lancado'
+      b[campo] -= i.valor
+    }
+    for (const k of ['entradas', 'pago', 'lancado', 'aLancar', 'emAprovacao'] as const) b[k] = cents(b[k])
+    b.liquido = cents(b.entradas - b.pago - b.lancado - b.aLancar)
+    barras.push(b)
+  }
+
+  const futuros = dias.filter(p => p.data >= hoje)
+  const alvo = futuros.length ? futuros : dias
+  const menor = alvo.reduce<Ponto | null>((m, p) => (!m || p.autorizado < m.autorizado ? p : m), null)
+  const pior = alvo.length ? Math.min(...alvo.map(p => Math.min(p.lancado, p.autorizado, p.pendente))) : 0
+
+  const aberto = (tipo: TipoFluxo) => {
+    const v = noPeriodo.filter(i => i.tipo === tipo && (i.situacao === 'Previsto' || i.situacao === 'Atrasado') && i.camada !== 'pendente')
+    const total = (camada: Camada) => cents(Math.abs(v.filter(i => i.camada === camada).reduce((s, i) => s + i.valor, 0)))
+    return { lancado: total('lancado'), aLancar: total('autorizado') }
+  }
+  const atrasados = (tipo: TipoFluxo): Atraso => {
+    const v = validos.filter(i => i.tipo === tipo && i.situacao === 'Atrasado' && i.camada === 'lancado')
+    return { valor: cents(Math.abs(v.reduce((s, i) => s + i.valor, 0))), qtd: v.length, partes: new Set(v.map(i => i.parte)).size }
+  }
+  const antigo = (tipo: TipoFluxo) => cents(Math.abs(itens.filter(i => i.antigo && i.camada === 'autorizado' && i.tipo === tipo).reduce((s, i) => s + i.valor, 0)))
+
+  return {
+    pontos, barras, saldoHoje,
+    menor: menor ? { data: menor.data, valor: menor.autorizado } : null, pior,
+    pagar: aberto('saida'), receber: aberto('entrada'),
+    atrasoPagar: atrasados('saida'), atrasoReceber: atrasados('entrada'),
+    antigos: { pagar: antigo('saida'), receber: antigo('entrada') },
+  }
+}
+
+// ---- Recortes Pagamentos e Recebimentos ----
+
+const emAberto = (c: Conta) => !paga(c) && !c.pedido_encerrado
+
+// Contas em aberto por dia de vencimento num mês ('AAAA-MM'). O que falta lançar não tem dia e não entra.
+export function vencimentosPorDia(contas: Conta[], mes: string) {
+  const total = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5)), 0)).getUTCDate()
+  const dias = Array.from({ length: total }, (_, n) => ({ dia: n + 1, valor: 0 }))
+  for (const c of contas) {
+    const d = dia(c.data_vencimento)
+    if (!emAberto(c) || d?.slice(0, 7) !== mes) continue
+    const x = dias[Number(d.slice(8)) - 1]
+    x.valor = cents(x.valor + Number(c.valor_pagar ?? 0))
+  }
+  return dias
+}
+
+// Contas vencidas em aberto, da mais antiga para a mais nova
+export const atrasadas = (contas: Conta[], hoje: string) => contas
+  .filter(c => emAberto(c) && c.data_vencimento != null && c.data_vencimento.slice(0, 10) < hoje)
+  .map(c => ({ parte: c.parte, pedido_id: c.pedido_id, data: c.data_vencimento!.slice(0, 10), valor: Number(c.valor_pagar ?? 0) }))
+  .sort((a, b) => a.data.localeCompare(b.data))
+
+// Pedidos aprovados de meses anteriores ao atual com algo ainda a lançar (um por pedido, no mês mais antigo)
+export function pedidosAntigos(contas: Conta[], linhas: LinhaPedido[], hoje: string) {
+  const m = new Map<number, { pedido_id: number; mes: string; parte: string; empresa: string; valor: number }>()
+  for (const l of aLancar(linhas, lancadoPorPedido(contas))) {
+    if (l.status !== 'Autorizado' || mesDe(l) >= hoje.slice(0, 7)) continue
+    const p = m.get(l.pedido_id) ?? { pedido_id: l.pedido_id, mes: mesDe(l), parte: l.parte, empresa: l.empresa, valor: 0 }
+    p.valor = cents(p.valor + l.valor)
+    m.set(l.pedido_id, p)
+  }
+  return [...m.values()].sort((a, b) => b.valor - a.valor)
 }
