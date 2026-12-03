@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { estadosPorMes, itensDoOrcamento, mesesEntre, mesesSemExtrato, pedidosAntigos, saldoDoSistema, serie, type Item } from '@/lib/fluxoCaixa'
+import { estadosPorMes, faixaConciliacao, itensDoOrcamento, mesesEntre, mesesSemExtrato, pedidosAntigos, saldoDoSistema, serie, type Item } from '@/lib/fluxoCaixa'
 import { carregarFluxo, carregarVisao, conferirSaldo, gravarSaldo, podeFluxo, veTudo, hojeBrasilia, type NovoSaldo } from '@/lib/fluxoCaixaDados'
 import { brl, falha, ok } from '@/lib/mcp/pedidos'
 import type { SessionPayload } from '@/types/database'
@@ -52,10 +52,11 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
       agrupar: z.enum(['dia', 'mes']).default('mes'),
       incluir_antigos: z.boolean().default(false).describe('considerar o que falta lançar de pedidos de meses passados (entra hoje)'),
       detalhar: z.boolean().default(false),
+      partir_do_saldo_banco: z.boolean().default(false).describe('trocar o saldo inicial para a projeção partir do saldo informado do banco'),
       incluir_saldo_orcamento: z.boolean().default(false).describe('coluna à parte: previsão completa mais o saldo do orçamento de vendas e menos o de compras sem pedido (mês atual em diante)'),
     },
     annotations: { readOnlyHint: true },
-  }, async ({ agrupar, incluir_antigos, detalhar, incluir_saldo_orcamento, ...f }) => {
+  }, async ({ agrupar, incluir_antigos, detalhar, incluir_saldo_orcamento, partir_do_saldo_banco, ...f }) => {
     if (!podeFluxo(s)) return nega()
     const d = await carregarFluxo(s)
     const [ano, mes] = d.hoje.split('-').map(Number)
@@ -64,7 +65,10 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
     if ('erro' in p) return falha(p.erro!)
     const itens = filtrar(d.itens.filter(i => incluir_antigos || !i.antigo), f)
     const recorte = !!(f.tipo || f.centro || f.categoria)
-    let pontos = serie(itens, recorte ? null : d.saldoInicial, p.de, p.ate, agrupar === 'mes')
+    const faixa = d.completo && !recorte ? faixaConciliacao(d.itens, d.saldoInicial, d.saldoBanco, d.hoje, p.de) : null
+    if (partir_do_saldo_banco && !faixa?.partida) return falha('Não dá para partir do saldo do banco: informe-o (informar_saldo_banco), sem filtro e com acesso a todos os centros.')
+    const saldoDePartida = partir_do_saldo_banco ? faixa!.partida : d.saldoInicial
+    let pontos = serie(itens, recorte ? null : saldoDePartida, p.de, p.ate, agrupar === 'mes')
     const orc = incluir_saldo_orcamento
       ? new Map(serie(filtrar([...itensDoOrcamento(d.orcamento, d.hoje, 'saida'), ...itensDoOrcamento(d.orcamentoVendas, d.hoje, 'entrada')], f), null, p.de, p.ate, agrupar === 'mes').map(x => [x.data, x.lancado]))
       : null
@@ -79,6 +83,7 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
         : 'Saldo inicial não informado: começa em 0.'
     return ok([
       `Fluxo de Caixa — ${s.projetoNome}, de ${dia(p.de)} a ${dia(p.ate)}. ${saldo}`,
+      ...(faixa ? [`Conciliação: ${faixa.pct == null ? 'nada realizado' : `${faixa.pct}% do realizado conciliado`} · sistema ${brl(faixa.sistema)}${faixa.diferenca == null ? ' · saldo do banco não informado' : ` · diferença para o banco ${brl(faixa.diferenca)}`}${partir_do_saldo_banco ? ' · PROJEÇÃO PARTINDO DO SALDO DO BANCO' : ''}`] : []),
       `Entradas ${brl(entradas)} · Saídas ${brl(Math.abs(saidas))} · Resultado ${brl(soma(linhas))}`,
       '',
       `Saldo ${agrupar === 'mes' ? 'no fim de cada mês' : 'nos dias com movimento'} (data | lançado | + autorizados | + pendentes${orc ? ' | + saldo dos orçamentos' : ''}):`,
@@ -128,7 +133,7 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
         ...meses.flatMap(m => [
           '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}: orçado ${brl(m.orcado)}`,
           `saldo livre ${brl(m.livre)} · em aprovação ${brl(m.emAprovacao)} · a lançar ${brl(m.aLancar)} · ${v.aberto} ${brl(m.aPagar)} · ${v.feito} ${brl(m.pago)}`,
-          `Total ${v.aberto} (a lançar + lançado): ${brl(m.aLancar + m.aPagar)}`,
+          `Total ${v.aberto}: ${brl(m.aLancar + m.aPagar + m.foraAberto)}${m.foraAberto ? ` (do orçamento ${brl(m.aLancar + m.aPagar)} + fora do orçamento ${brl(m.foraAberto)})` : ''}`,
           ...(m.fora || m.excesso ? [`Fora do orçamento ${brl(m.fora)} · contas acima do pedido ${brl(m.excesso)}`] : []),
         ]),
         ...(antigo ? ['', `A lançar em pedidos de meses anteriores (fora dos meses acima): ${brl(antigo)}.`] : []),

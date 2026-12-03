@@ -169,7 +169,7 @@ export default function FluxoCaixaPage() {
       ) : !periodoOk ? (
         <p className="text-sm text-slate-400">Escolha um período válido (até 3 anos).</p>
       ) : recorte === 'tudo' ? (
-        <Tudo dados={dados} de={desde} ate={ate} empresa={empresa} categoria={categoria} verDetalhe={setRecorte} />
+        <Tudo dados={dados} de={desde} ate={ate} empresa={empresa} categoria={categoria} verDetalhe={setRecorte} abrirConciliacao={() => setAba('conciliado')} />
       ) : (
         <Lado key={recorte} lado={recorte} hoje={dados.hoje} contas={dados.lados[recorte].contas} linhas={dados.lados[recorte].linhas}
           orcamento={recorte === 'pagar' ? dados.orcamento : dados.orcamentoVendas} de={desde} ate={ate} empresa={empresa} categoria={categoria} />

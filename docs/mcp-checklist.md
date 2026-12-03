@@ -81,7 +81,7 @@ Ainda sem gravação real testada: rejeitar pedido/requisição de verdade fora 
 
 - [x] Fluxo de Caixa (`consultar_fluxo_caixa`: três previsões por dia ou mês, totais, lançamentos, filtros e pedidos antigos), como na tela. Só owner e administrador sem módulo
 - [x] Fluxo Conciliado e saldo da conta (`consultar_fluxo_conciliado`), saldo do banco (`informar_saldo_banco`), ajuste com motivo (`lancar_ajuste_saldo`, não apaga) e saldo inicial com data (`definir_saldo_inicial`). Gravações com prévia; conciliação e gravação exigem ver todos os centros
-- [x] Recortes Pagamentos e Recebimentos por mês, nos cinco estados (`consultar_compras`, `consultar_vendas`) e a coluna opcional do saldo do orçamento (`consultar_fluxo_caixa` com `incluir_saldo_orcamento`)
+- [x] Recortes Pagamentos e Recebimentos por mês, nos cinco estados (`consultar_compras`, `consultar_vendas`); total em aberto soma o fora do orçamento; faixa de conciliação e `partir_do_saldo_banco` em `consultar_fluxo_caixa` e a coluna opcional do saldo do orçamento (`consultar_fluxo_caixa` com `incluir_saldo_orcamento`)
 - Teste: `node scripts/teste-mcp-fluxo.mjs "<usuário>"` (servidor local rodando): UBX só leitura e prévia; grava e apaga no PROJETO DEV
 
 ## Upload (infraestrutura)

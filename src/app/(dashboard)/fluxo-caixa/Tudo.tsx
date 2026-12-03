@@ -3,14 +3,14 @@
 import { useState, useEffect, useMemo } from 'react'
 import { ComposedChart, BarChart, Area, Bar, Line, XAxis, YAxis, Tooltip, ReferenceLine, ReferenceDot, ResponsiveContainer } from 'recharts'
 import {
-  ESTADOS, estadosPorMes, itensDoOrcamento, mesesEntre, resumoCaixa,
+  ESTADOS, estadosPorMes, faixaConciliacao, itensDoOrcamento, mesesEntre, resumoCaixa,
   type Camada, type Conta, type Item, type LinhaOrcamento, type LinhaPedido, type SaldoInicial,
 } from '@/lib/fluxoCaixa'
 import { brl, curto, dataBr, TOM, NOME_ESTADO } from './formato'
 
 interface Props {
   dados: {
-    hoje: string; itens: Item[]; saldoInicial: SaldoInicial | null; completo: boolean; semData: number
+    hoje: string; itens: Item[]; saldoInicial: SaldoInicial | null; saldoBanco: SaldoInicial | null; completo: boolean; semData: number
     orcamento: LinhaOrcamento[]; orcamentoVendas: LinhaOrcamento[]
     lados: Record<'pagar' | 'receber', { contas: Conta[]; linhas: LinhaPedido[] }>
   }
@@ -19,6 +19,7 @@ interface Props {
   empresa: string
   categoria: string
   verDetalhe: (lado: 'pagar' | 'receber') => void
+  abrirConciliacao: () => void
 }
 
 const ORIGEM: Record<Camada, string> = { lancado: 'Conta lançada', autorizado: 'Pedido aprovado, a lançar', pendente: 'Pedido em aprovação' }
@@ -48,8 +49,9 @@ const Quadro = ({ cor, contorno, traco }: { cor: string; contorno: string; traco
   <span className="inline-block w-3 h-3 rounded-sm shrink-0" style={{ background: cor, border: `1px ${traco ? 'dashed' : 'solid'} ${contorno}` }} />
 )
 
-export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe }: Props) {
+export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, abrirConciliacao }: Props) {
   const [comOrcamento, setComOrcamento] = useState(false)
+  const [doBanco, setDoBanco] = useState(false)
   const [situacao, setSituacao] = useState('')
   const [busca, setBusca] = useState('')
   const [pagina, setPagina] = useState(0)
@@ -59,11 +61,15 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe }:
   const passa = useMemo(() => (x: { empresa: string; categoria: string }) => (!empresa || x.empresa === empresa) && (!categoria || x.categoria === categoria), [empresa, categoria])
   const itens = useMemo(() => dados.itens.filter(passa), [dados, passa])
 
+  // conciliação e saldo do banco são do projeto inteiro: somem com filtro e para quem vê só alguns centros
+  const faixa = useMemo(() => (dados.completo && !recorte ? faixaConciliacao(dados.itens, dados.saldoInicial, dados.saldoBanco, dados.hoje, de) : null), [dados, recorte, de])
+  const partida = doBanco ? faixa?.partida ?? null : null
+
   const r = useMemo(() => {
     const orc = [...itensDoOrcamento(dados.orcamento, dados.hoje, 'saida'), ...itensDoOrcamento(dados.orcamentoVendas, dados.hoje, 'entrada')].filter(passa)
     // saldo inicial é do projeto inteiro: com filtro, a linha mostra só o movimento acumulado
-    return resumoCaixa(itens, recorte ? null : dados.saldoInicial, orc, dados.hoje, de, ate)
-  }, [dados, itens, passa, recorte, de, ate])
+    return resumoCaixa(itens, recorte ? null : partida ?? dados.saldoInicial, orc, dados.hoje, de, ate)
+  }, [dados, itens, passa, recorte, partida, de, ate])
 
   const resumo = useMemo(() => ([['pagar', 'Pagamentos', dados.orcamento], ['receber', 'Recebimentos', dados.orcamentoVendas]] as const).map(([lado, nome, orcamento]) => {
     const { contas, linhas } = dados.lados[lado]
@@ -87,9 +93,32 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe }:
 
   return (
     <div className="space-y-5">
+      {faixa && (
+        <div className="card p-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-slate-500 flex-1 min-w-60">
+            <span><span className="font-semibold text-slate-900">{faixa.pct == null ? '—' : `${faixa.pct}%`}</span> do realizado conciliado</span>
+            <span>Sistema <span className="font-semibold text-slate-900">{brl(faixa.sistema)}</span></span>
+            {faixa.diferenca == null ? (
+              <span>Saldo do banco não informado</span>
+            ) : (
+              <>
+                <span>Banco <span className="font-semibold text-slate-900">{brl(dados.saldoBanco!.valor)}</span> em {dataBr(dados.saldoBanco!.data)}</span>
+                <span>Diferença <span className="font-semibold text-slate-900">{brl(faixa.diferenca)}</span></span>
+              </>
+            )}
+            <button onClick={abrirConciliacao} className="font-semibold text-primary-700 underline">Abrir conciliação</button>
+          </div>
+          <button aria-pressed={doBanco} disabled={!faixa.partida} onClick={() => setDoBanco(v => !v)}
+            title={faixa.partida ? undefined : 'Informe o saldo do banco em Fluxo Conciliado'}
+            className={`${partida ? 'btn-primary' : 'btn-secondary'} text-sm disabled:opacity-50`}>
+            Partir do saldo do banco
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Cartao titulo={recorte ? 'Movimento até hoje' : 'Saldo hoje'} valor={brl(r.saldoHoje)}
-          sub={recorte ? 'Com filtro, sem saldo inicial' : dados.saldoInicial ? `Pelo sistema, desde ${dataBr(dados.saldoInicial.data)}` : 'Sem saldo inicial informado'} />
+          sub={recorte ? 'Com filtro, sem saldo inicial' : partida ? 'Partindo do saldo do banco' : dados.saldoInicial ? `Pelo sistema, desde ${dataBr(dados.saldoInicial.data)}` : 'Sem saldo inicial informado'} />
         <Cartao titulo="Menor saldo projetado" valor={r.menor ? brl(r.menor.valor) : '—'} sub={r.menor ? `Em ${dataBr(r.menor.data)}` : ''} />
         <Cartao titulo="A pagar no período" valor={brl(r.pagar.lancado + r.pagar.aLancar)} sub={`${mil(r.pagar.lancado)} lançado + ${mil(r.pagar.aLancar)} a lançar`} />
         <Cartao titulo="A receber no período" valor={brl(r.receber.lancado + r.receber.aLancar)} sub={`${mil(r.receber.lancado)} lançado + ${mil(r.receber.aLancar)} a lançar`} />

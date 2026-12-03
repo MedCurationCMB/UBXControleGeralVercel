@@ -32,10 +32,12 @@ const NOMES = {
     cobertura: 'Quanto do aprovado já virou conta a receber', tabela: 'Do orçado ao recebido', atraso: 'Recebimentos em atraso', quem: 'Cliente',
   },
 }
-const CAMPOS = ['orcado', ...ESTADOS, 'fora', 'excesso'] as const
+const CAMPOS = ['orcado', ...ESTADOS, 'fora', 'foraAberto', 'excesso'] as const
 const mesBr = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`
 const mil = (v: number) => `R$ ${curto(v)}`
-const total = (m: MesEstados) => m.aLancar + m.aPagar
+const noOrcamento = (m: MesEstados) => m.aLancar + m.aPagar
+// o total soma o que está fora do orçamento (venda ou compra lançada direto), mostrado separado
+const total = (m: MesEstados) => noOrcamento(m) + m.foraAberto
 const pct = (m: MesEstados) => {
   const aprovado = m.aLancar + m.aPagar + m.pago
   return aprovado ? Math.round(((m.aPagar + m.pago) / aprovado) * 100) : 0
@@ -98,8 +100,11 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
   const linhasTabela: { nome: string; forte?: boolean; estado?: Estado; valor: (m: MesEstados) => number }[] = [
     { nome: 'Orçado', forte: true, valor: m => m.orcado },
     ...ESTADOS.map(e => ({ nome: ROTULO[e], estado: e, valor: (m: MesEstados) => m[e] })),
+    ...(soma('foraAberto') > 0 ? [
+      { nome: `${t.total} do orçamento`, valor: noOrcamento },
+      { nome: `${t.total} fora do orçamento`, valor: (m: MesEstados) => m.foraAberto },
+    ] : []),
     { nome: `${t.total} total`, forte: true, valor: total },
-    ...(soma('fora') > 0 ? [{ nome: 'Fora do orçamento', valor: (m: MesEstados) => m.fora }] : []),
     ...(soma('excesso') > 0 ? [{ nome: 'Contas acima do pedido', valor: (m: MesEstados) => m.excesso }] : []),
   ]
 
@@ -141,8 +146,9 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Cartao titulo="Orçado no período" valor={brl(soma('orcado'))} sub={`${mil(soma('livre'))} ainda livre`} />
-        <Cartao titulo={`${t.total} no período`} valor={brl(soma('aLancar') + soma('aPagar'))} sub={`${mil(soma('aLancar'))} a lançar + ${mil(soma('aPagar'))} lançado`} />
-        <Cartao titulo={t.exposicao} valor={total(exposto) > 0 ? mesBr(exposto.mes) : '—'} sub={`${mil(total(exposto))} entre a lançar e lançado`} />
+        <Cartao titulo={`${t.total} no período`} valor={brl(soma('aLancar') + soma('aPagar') + soma('foraAberto'))}
+          sub={`${mil(soma('aLancar'))} a lançar + ${mil(soma('aPagar'))} lançado${soma('foraAberto') > 0 ? ` + ${mil(soma('foraAberto'))} fora do orçamento` : ''}`} />
+        <Cartao titulo={t.exposicao} valor={total(exposto) > 0 ? mesBr(exposto.mes) : '—'} sub={`${mil(total(exposto))} ainda em aberto`} />
         <Cartao titulo="Mês com mais a lançar" valor={falta.aLancar > 0 ? mesBr(falta.mes) : '—'} sub={falta.aLancar > 0 ? `Faltam ${mil(falta.aLancar)}, ${pct(falta)}% lançado` : 'Nada a lançar'} />
       </div>
 
@@ -268,7 +274,11 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
             </tbody>
           </table>
         </div>
-        {soma('fora') > 0 && <p className="text-xs text-slate-500 mt-2">Fora do orçamento: venda ou compra lançada direto, ou sem linha de orçamento. Não entra nas colunas.</p>}
+        {soma('fora') > 0 && (
+          <p className="text-xs text-slate-500 mt-2">
+            Fora do orçamento: venda ou compra lançada direto, ou sem linha de orçamento ({brl(soma('fora'))} no período). Não entra nas colunas nem nos cinco estados; o que ainda está em aberto entra no total.
+          </p>
+        )}
       </div>
 
       <div className="card p-5">

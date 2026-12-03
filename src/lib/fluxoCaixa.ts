@@ -213,10 +213,10 @@ export function linhasSemFluxo(pedidos: PedidoSemFluxo[], comFluxo: Set<number>,
 
 // Os cinco estados de cada real, pelo mês do pedido/orçamento: livre + em aprovação + a lançar + a pagar + pago = orçado.
 // "Pago" e "a pagar" usam o valor da conta (juros não contam). Fora dos cinco: pedido que não consome orçamento
-// (lançado direto ou sem linha de orçamento) em `fora`, e conta acima do valor do pedido em `excesso`.
+// (lançado direto ou sem linha de orçamento) em `fora` (o que dele ainda não foi pago, se aprovado, em `foraAberto`), e conta acima do valor do pedido em `excesso`.
 export const ESTADOS = ['livre', 'emAprovacao', 'aLancar', 'aPagar', 'pago'] as const
 export type Estado = typeof ESTADOS[number]
-export type MesEstados = { mes: string; orcado: number; fora: number; excesso: number } & Record<Estado, number>
+export type MesEstados = { mes: string; orcado: number; fora: number; foraAberto: number; excesso: number } & Record<Estado, number>
 
 export function mesesEntre(de: string, ate: string) {
   const out: string[] = []
@@ -229,7 +229,7 @@ export function mesesEntre(de: string, ate: string) {
 }
 
 export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento: LinhaOrcamento[], meses: string[]): MesEstados[] {
-  const out = new Map(meses.map(mes => [mes, { mes, orcado: 0, livre: 0, emAprovacao: 0, aLancar: 0, aPagar: 0, pago: 0, fora: 0, excesso: 0 } as MesEstados]))
+  const out = new Map(meses.map(mes => [mes, { mes, orcado: 0, livre: 0, emAprovacao: 0, aLancar: 0, aPagar: 0, pago: 0, fora: 0, foraAberto: 0, excesso: 0 } as MesEstados]))
   const somar = (mes: string, campo: Exclude<keyof MesEstados, 'mes'>, v: number) => {
     const m = out.get(mes)
     if (m) m[campo] = cents(m[campo] + v)
@@ -249,10 +249,12 @@ export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento:
     const ja = antes.get(l.pedido_id) ?? 0
     antes.set(l.pedido_id, ja + l.valor)
     ultimoMes.set(l.pedido_id, mes)
-    if (l.direto || !comOrcamento.has(`${l.empresa}|${l.categoria}|${mes}`)) somar(mes, 'fora', l.valor)
-    else if (l.status !== 'Autorizado') somar(mes, 'emAprovacao', l.valor)
+    const coberto = (total: Map<number, number>) => Math.min(Math.max((total.get(l.pedido_id) ?? 0) - ja, 0), l.valor)
+    if (l.direto || !comOrcamento.has(`${l.empresa}|${l.categoria}|${mes}`)) {
+      somar(mes, 'fora', l.valor)
+      if (l.status === 'Autorizado') somar(mes, 'foraAberto', l.valor - coberto(pago))
+    } else if (l.status !== 'Autorizado') somar(mes, 'emAprovacao', l.valor)
     else {
-      const coberto = (total: Map<number, number>) => Math.min(Math.max((total.get(l.pedido_id) ?? 0) - ja, 0), l.valor)
       somar(mes, 'pago', coberto(pago))
       somar(mes, 'aPagar', coberto(lancado) - coberto(pago))
       somar(mes, 'aLancar', l.valor - coberto(lancado))
@@ -368,4 +370,23 @@ export function pedidosAntigos(contas: Conta[], linhas: LinhaPedido[], hoje: str
     m.set(l.pedido_id, p)
   }
   return [...m.values()].sort((a, b) => b.valor - a.valor)
+}
+
+// ---- Faixa de conciliação do recorte Tudo ----
+
+// % do realizado (por valor, do início até hoje) que está vinculado ao extrato, e saldo do sistema x banco na data do
+// saldo informado do banco. `partida` é o saldo inicial que faz a projeção partir do banco (null se não dá para comparar).
+export function faixaConciliacao(itens: Item[], inicial: SaldoInicial | null, banco: SaldoInicial | null, hoje: string, de: string) {
+  const base = inicial ?? { valor: 0, data: de }
+  const realizados = itens.filter(i => i.situacao === 'Realizado' && i.data >= base.data && i.data <= hoje)
+  const soma = (v: Item[]) => v.reduce((s, i) => s + Math.abs(i.valor), 0)
+  const total = soma(realizados)
+  const ref = banco && banco.data >= base.data ? banco : null
+  const sistema = saldoDoSistema(itens, base, ref?.data ?? hoje)
+  const diferenca = ref ? cents(ref.valor - sistema) : null
+  return {
+    pct: total ? Math.round((soma(realizados.filter(i => i.conciliado)) / total) * 100) : null,
+    sistema, diferenca,
+    partida: diferenca == null ? null : { valor: cents(base.valor + diferenca), data: base.data },
+  }
 }

@@ -1,6 +1,6 @@
 // node scripts/teste-fluxo-caixa.mts  (datas, sinais, pedido sem conta e saldo acumulado)
 import assert from 'node:assert/strict'
-import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, mesesSemExtrato, serie, aLancar, vencimentosPorDia, atrasadas, pedidosAntigos, itensDoOrcamento, linhasSemFluxo, estadosPorMes, resumoCaixa, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
+import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, mesesSemExtrato, serie, aLancar, vencimentosPorDia, atrasadas, pedidosAntigos, itensDoOrcamento, linhasSemFluxo, estadosPorMes, faixaConciliacao, resumoCaixa, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
 
 const hoje = '2026-12-10'
 const conta = (o: Partial<Conta>): Conta => ({
@@ -97,7 +97,7 @@ const [ed] = estadosPorMes(
   [linha({ pedido_id: 2, valor: 500 }), linha({ pedido_id: 9, valor: 40, status: 'Aguardando Autorização' }),
     linha({ pedido_id: 3, valor: 70, direto: true })],
   eo, ['2026-12'])
-assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 460, emAprovacao: 40, aLancar: 350, aPagar: 50, pago: 100, fora: 70, excesso: 20 })
+assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 460, emAprovacao: 40, aLancar: 350, aPagar: 50, pago: 100, fora: 70, foraAberto: 70, excesso: 20 })
 assert.equal(ed.livre + ed.emAprovacao + ed.aLancar + ed.aPagar + ed.pago, ed.orcado)
 
 // recorte Tudo: saldo hoje é só o realizado; antigo fica fora da linha; menor saldo é procurado dia a dia
@@ -117,5 +117,16 @@ assert.deepEqual(rc.pontos.map(p => [p.chave, p.saldo, p.faixa]), [['hoje', 900,
 assert.deepEqual(rc.menor, { data: '2026-12-15', valor: 370 })
 assert.deepEqual(rc.barras[1], { chave: '2026-12', entradas: 600, pago: 100, lancado: 530, aLancar: 50, emAprovacao: 20, liquido: -80 })
 assert.deepEqual([rc.pagar, rc.atrasoPagar.valor, rc.antigos.pagar], [{ lancado: 530, aLancar: 50 }, 30, 999])
+
+// fora do orçamento já recebido não entra no "a receber"
+assert.equal(estadosPorMes([conta({ pedido_id: 3, status: 3, valor_pagar: 30, valor_pagamento: 30 })], [linha({ pedido_id: 3, valor: 70, direto: true })], [], ['2026-12'])[0].foraAberto, 40)
+
+// faixa de conciliação: % por valor; partir do banco troca o saldo inicial pela diferença
+const fc = [{ ...base, data: '2026-12-02', tipo: 'saida' as const, valor: -300, camada: 'lancado' as const, situacao: 'Realizado' as const, conciliado: '2026-12-02' },
+  { ...base, data: '2026-12-03', tipo: 'entrada' as const, valor: 100, camada: 'lancado' as const, situacao: 'Realizado' as const }]
+assert.deepEqual(faixaConciliacao(fc, { valor: 1000, data: '2026-12-01' }, { valor: 750, data: '2026-12-05' }, hoje, '2026-12-01'),
+  { pct: 75, sistema: 800, diferenca: -50, partida: { valor: 950, data: '2026-12-01' } })
+assert.equal(faixaConciliacao(fc, { valor: 1000, data: '2026-12-01' }, null, hoje, '2026-12-01').partida, null)
+assert.equal(faixaConciliacao(fc, { valor: 1000, data: '2026-12-01' }, { valor: 750, data: '2026-11-30' }, hoje, '2026-12-01').partida, null)
 
 console.log('ok')
