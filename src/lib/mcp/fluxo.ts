@@ -4,6 +4,7 @@ import { estadosPorMes, faixaConciliacao, itensDoOrcamento, mesesEntre, mesesSem
 import { carregarFluxo, carregarVisao, conferirSaldo, gravarSaldo, podeFluxo, veTudo, hojeBrasilia, type NovoSaldo } from '@/lib/fluxoCaixaDados'
 import { brl, falha, ok } from '@/lib/mcp/pedidos'
 import type { SessionPayload } from '@/types/database'
+import { mudarStatus, podeMudarStatus, situacaoDoPedido } from '@/lib/pedidoStatus'
 
 // Fluxo de Caixa (as duas abas), saldo da conta, ajuste e saldo inicial, com as mesmas regras das telas.
 // Só owner e administrador sem módulo; conciliação, saldo e gravação exigem ver todos os centros.
@@ -135,10 +136,42 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
         ...meses.flatMap(m => [
           '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}: orçado ${brl(m.orcado)}`,
           `saldo livre ${brl(m.livre)} · em aprovação ${brl(m.emAprovacao)} · a lançar ${brl(m.aLancar)} · ${v.aberto} ${brl(m.aPagar)} · ${v.feito} ${brl(m.pago)}`,
-          `Total ${v.aberto}: ${brl(m.aLancar + m.aPagar)}${m.acima ? ` · acima do orçado ${brl(m.acima)}` : ''}`,
+          `Total ${v.aberto}: ${brl(m.aLancar + m.aPagar)}${m.acima ? ` · acima do orçado ${brl(m.acima)}` : ''}${m.semLancar ? ` · finalizado sem lançar ${brl(m.semLancar)}` : ''}`,
         ]),
         ...(antigo || antigoAberto ? ['', `Pedidos de meses anteriores (fora dos meses acima): ${brl(antigo)} a lançar e ${brl(antigoAberto)} lançados em aberto.`] : []),
       ].join('\n'))
+    })
+  }
+
+  // Status do pedido: as mesmas regras da tela (administrador; motivo obrigatório)
+  for (const a of [
+    { nome: 'finalizar_pedido', acao: 'finalizar', texto: 'Finaliza pedidos autorizados com saldo que não será lançado (até 50 de uma vez): a sobra sai do "a lançar" e do orçamento; o valor do pedido não muda.' },
+    { nome: 'reabrir_pedido', acao: 'reabrir', texto: 'Reabre pedidos finalizados: voltam a Autorizado e a sobra volta a ser "a lançar" (com trava de orçamento o saldo é conferido).' },
+    { nome: 'desautorizar_pedido', acao: 'desautorizar', texto: 'Volta pedidos autorizados para Aguardando Autorização e EXCLUI as contas em aberto. Recusado se houver conta paga ou enviada ao banco.' },
+  ] as const) {
+    server.registerTool(a.nome, {
+      description: `${a.texto} Motivo obrigatório, gravado no histórico. Só administrador. Use confirmar=false antes e confirme com o usuário.`,
+      inputSchema: {
+        modulo: z.enum(['pagamentos', 'recebimentos']),
+        pedido_ids: z.array(z.number().int()).min(1).max(50),
+        motivo: z.string().describe('mínimo 5 letras'),
+        confirmar: z.boolean().default(false),
+      },
+      annotations: { destructiveHint: true },
+    }, async ({ modulo, pedido_ids, motivo, confirmar }) => {
+      if (!podeMudarStatus(s, modulo)) return falha('Só o administrador do módulo altera o status do pedido.')
+      if (motivo.trim().length < 5) return falha('Informe o motivo (mínimo 5 letras).')
+      const ids = [...new Set(pedido_ids)]
+      if (!confirmar) {
+        const linhas = await Promise.all(ids.map(async id => {
+          const p = await situacaoDoPedido(s, modulo, id)
+          return `#${id}: ${p ? (p.cancelado ? 'Cancelado' : p.finalizadoEm ? 'Finalizado' : p.status) : 'não encontrado'}`
+        }))
+        return preview(`${a.acao[0].toUpperCase()}${a.acao.slice(1)} ${ids.length} pedido(s) de ${modulo} — motivo: ${motivo.trim()}\n${linhas.join('\n')}`)
+      }
+      const r = await mudarStatus(s, modulo, ids, a.acao, motivo.trim())
+      const texto = r.map(x => `#${x.id}: ${x.erro ?? 'feito'}`).join('\n')
+      return r.some(x => !x.erro) ? ok(texto) : falha(texto)
     })
   }
 

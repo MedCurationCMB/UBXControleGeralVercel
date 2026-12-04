@@ -14,6 +14,7 @@ import Modal from '@/components/ui/Modal'
 import Confirm from '@/components/ui/Confirm'
 import AjustePedido from '@/components/pedidos/AjustePedido'
 import RealocacaoPedido from '@/components/pedidos/RealocacaoPedido'
+import StatusPedido from '@/components/pedidos/StatusPedido'
 
 type UsuarioSessao = { username: string; hierarquia?: string }
 
@@ -22,7 +23,7 @@ interface Pedido {
   id: number; empresa: string; categoria: string; fornecedor: string
   valor_pedido: number; observacao: string | null; emergencia: boolean
   data_solicitacao: string; data_autorizacao: string | null; status: string
-  cancelado: boolean; usuario_autorizador: string | null
+  cancelado: boolean; usuario_autorizador: string | null; finalizado_em?: string | null
   pedido_status: number | null; arquivo_texto: string | null
   arquivos_pdf_ids: string[] | null
   usuario_solicitante?: string | null; ajuste_reenviado?: boolean
@@ -1212,7 +1213,7 @@ export default function AcompanharDetalhePage() {
           pedido.status === 'Cancelado' ? 'bg-slate-200 text-slate-600' :
           pedido.status === 'Aguardando Ajuste' ? 'bg-orange-100 text-orange-700' :
           'bg-yellow-100 text-yellow-700'
-        }`}>{pedido.status}</span>
+        }`}>{pedido.finalizado_em && !isCancelado ? 'Finalizado' : pedido.status}</span>
       </div>
 
       {/* Action buttons */}
@@ -1274,6 +1275,8 @@ export default function AcompanharDetalhePage() {
           )}
         </div>
       </div>
+
+      <StatusPedido modulo="pagamentos" pedidoId={pedido.id} aoMudar={load} />
 
       <RealocacaoPedido mod="pagamentos" pedido={{ id: pedido.id, empresa: pedido.empresa, categoria: pedido.categoria, valor_pedido: Number(pedido.valor_pedido), status: pedido.status, cancelado: isCancelado }}
         usuario={user?.username ?? ''} onPendente={setRealocPendente} onChanged={load} />

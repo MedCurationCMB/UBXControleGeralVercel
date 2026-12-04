@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 
 interface Pedido {
+  finalizado_em?: string | null
   id: number; empresa: string; categoria: string; cliente: string
   valor_pedido: number; status: string; emergencia: boolean
   data_solicitacao: string; cancelado: boolean
@@ -189,7 +190,7 @@ export default function AcompanharRecebimentosPage() {
       }
       const { data } = await supabase
         .from('pedidos_solicitados_receita')
-        .select('id, empresa, categoria, cliente, valor_pedido, status, emergencia, data_solicitacao, cancelado')
+        .select('id, empresa, categoria, cliente, valor_pedido, status, emergencia, data_solicitacao, cancelado, finalizado_em')
         .eq('id', idNum)
       setPedidos(data ?? [])
       setTotal(data?.length ?? 0)
@@ -200,7 +201,7 @@ export default function AcompanharRecebimentosPage() {
     let query = supabase
       .from('pedidos_solicitados_receita')
       .select(
-        'id, empresa, categoria, cliente, valor_pedido, status, emergencia, data_solicitacao, cancelado',
+        'id, empresa, categoria, cliente, valor_pedido, status, emergencia, data_solicitacao, cancelado, finalizado_em',
         { count: 'exact' }
       )
       .order(ORDEM_SQL[ordem].col, { ascending: ORDEM_SQL[ordem].asc, nullsFirst: false })
@@ -235,7 +236,7 @@ export default function AcompanharRecebimentosPage() {
       const to = Math.min(from + 999, kanbanLimit - 1)
       let query = supabase
         .from('pedidos_solicitados_receita')
-        .select('id, empresa, categoria, cliente, valor_pedido, status, emergencia, data_solicitacao, cancelado', { count: 'exact' })
+        .select('id, empresa, categoria, cliente, valor_pedido, status, emergencia, data_solicitacao, cancelado, finalizado_em', { count: 'exact' })
         .order(o.col, { ascending: o.asc, nullsFirst: false })
         .order('id', { ascending: ordem === 'antigos' })
         .range(from, to)
@@ -285,7 +286,7 @@ export default function AcompanharRecebimentosPage() {
   const exportCSV = () => {
     const header = 'ID,Centro de Resultado,Categoria,Cliente,Valor,Status,Data Solicitação,Cancelado'
     const rows = pedidos.map(p =>
-      `${p.id},"${p.empresa}","${p.categoria}","${p.cliente}",${p.valor_pedido},"${p.status}","${fmtData(p.data_solicitacao)}","${p.cancelado ? 'Sim' : 'Não'}"`
+      `${p.id},"${p.empresa}","${p.categoria}","${p.cliente}",${p.valor_pedido},"${p.finalizado_em ? 'Finalizado' : p.status}","${fmtData(p.data_solicitacao)}","${p.cancelado ? 'Sim' : 'Não'}"`
     )
     const csv = [header, ...rows].join('\n')
     const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })
@@ -467,8 +468,8 @@ export default function AcompanharRecebimentosPage() {
                         <td className="table-cell text-slate-600 max-w-[140px] truncate">{p.cliente}</td>
                         <td className="table-cell text-right font-medium">{fmtMoeda(p.valor_pedido)}</td>
                         <td className="table-cell">
-                          <span className={`badge ${STATUS_BADGE[p.cancelado ? 'Cancelado' : p.status] ?? 'bg-slate-100 text-slate-600'}`}>
-                            {p.cancelado ? 'Cancelado' : p.status}
+                          <span className={`badge ${STATUS_BADGE[p.cancelado ? 'Cancelado' : p.status] ?? 'bg-slate-100 text-slate-600'}`} title={p.finalizado_em ? 'Pedido finalizado' : undefined}>
+                            {p.cancelado ? 'Cancelado' : p.finalizado_em ? 'Finalizado' : p.status}
                           </span>
                         </td>
                         <td className="table-cell text-slate-500">{fmtData(p.data_solicitacao)}</td>

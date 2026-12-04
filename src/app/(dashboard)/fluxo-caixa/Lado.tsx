@@ -1,13 +1,13 @@
 'use client'
 
 import { useState, useEffect, useMemo } from 'react'
-import Link from 'next/link'
 import { BarChart, ComposedChart, Bar, Scatter, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import {
   ESTADOS, atrasadas, estadosPorMes, mesesEntre, pedidosAntigos, vencimentosPorDia,
   type Conta, type Estado, type LinhaOrcamento, type LinhaPedido, type MesEstados,
 } from '@/lib/fluxoCaixa'
 import { brl, curto, dataBr, TOM } from './formato'
+import PedidosAntigos from './PedidosAntigos'
 
 interface Props {
   lado: 'pagar' | 'receber'
@@ -16,6 +16,7 @@ interface Props {
   contas: Conta[]
   linhas: LinhaPedido[]
   orcamento: LinhaOrcamento[]
+  aoMudar: () => void // recarrega os dados depois de finalizar ou reabrir
   de: string
   ate: string
   empresa: string
@@ -33,7 +34,7 @@ const NOMES = {
     cobertura: 'Quanto do aprovado já virou conta a receber', tabela: 'Do orçado ao recebido', atraso: 'Recebimentos em atraso', quem: 'Cliente',
   },
 }
-const CAMPOS = ['orcado', ...ESTADOS, 'acima'] as const
+const CAMPOS = ['orcado', ...ESTADOS, 'acima', 'semLancar'] as const
 const mesBr = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`
 const mil = (v: number) => `R$ ${curto(v)}`
 const total = (m: MesEstados) => m.aLancar + m.aPagar
@@ -57,7 +58,7 @@ function Cartao({ titulo, valor, sub }: { titulo: string; valor: string; sub: st
   )
 }
 
-export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento, de, ate, empresa, categoria }: Props) {
+export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento, aoMudar, de, ate, empresa, categoria }: Props) {
   const t = NOMES[lado]
   const [acumulado, setAcumulado] = useState(false)
   const [escolhido, setEscolhido] = useState('')
@@ -110,11 +111,12 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
     ...estados.map(e => ({ nome: ROTULO[e], estado: e, valor: (m: MesEstados) => m[e] })),
     { nome: `${t.total} total`, forte: true, valor: total },
     { nome: 'Acima do orçado', valor: m => m.acima },
+    ...(comPedido || soma('semLancar') > 0 ? [{ nome: 'Finalizado sem lançar', valor: (m: MesEstados) => m.semLancar }] : []),
   ]
 
   return (
     <div className="space-y-5">
-      {totalAntigo > 0 && (
+      {(totalAntigo > 0 || recorte.linhas.some(l => l.semLancar)) && (
         <div className="card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-slate-800 flex-1 min-w-60">
@@ -122,31 +124,7 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
             </p>
             <button className="btn-secondary text-sm" aria-expanded={revisar} onClick={() => setRevisar(v => !v)}>{revisar ? 'Fechar lista' : 'Revisar pedidos antigos'}</button>
           </div>
-          {revisar && (
-            <div className="overflow-auto max-h-96">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-slate-500 border-b border-slate-100">
-                    {['Pedido', 'Mês', t.quem, 'Centro de resultado'].map(c => <th key={c} className="table-cell font-medium">{c}</th>)}
-                    <th className="table-cell font-medium text-right">Falta lançar</th>
-                    <th className="table-cell font-medium text-right">Lançado em aberto</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {antigos.map(p => (
-                    <tr key={p.pedido_id} className="table-row">
-                      <td className="table-cell"><Link className="text-primary-700 underline" href={`/${lado === 'pagar' ? 'pagamentos' : 'recebimentos'}/acompanhar/${p.pedido_id}`}>#{p.pedido_id}</Link></td>
-                      <td className="table-cell">{mesBr(p.mes)}</td>
-                      <td className="table-cell">{p.parte}</td>
-                      <td className="table-cell">{p.empresa}</td>
-                      <td className="table-cell text-right whitespace-nowrap">{brl(p.valor)}</td>
-                      <td className="table-cell text-right whitespace-nowrap">{brl(p.aberto)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          {revisar && <PedidosAntigos lado={lado} antigos={antigos} linhas={recorte.linhas} aoMudar={aoMudar} />}
         </div>
       )}
 

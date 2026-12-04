@@ -46,6 +46,8 @@ export interface LinhaPedido {
   categoria: string
   direto?: boolean // sem parcela no pedido (lançamento direto): a própria conta consome o orçamento do mês dela
   conta?: 'pago' | 'aberto' // linha que é uma conta lançada direto
+  semLancar?: number // sobra finalizada: já fora de `valor`, não consome nem é esperada
+  finalizado?: boolean // pedido finalizado
 }
 
 const sinal = (tipo: TipoFluxo, v: number) => (tipo === 'saida' ? -v : v)
@@ -258,7 +260,7 @@ export function linhasDeConsumo(parcelas: LinhaPedido[], pedidos: PedidoSemFluxo
 // ponytail: reserva de realocação pendente (no saldo da tela de Orçamento) não entra; somar se passar a ser usada.
 export const ESTADOS = ['livre', 'emAprovacao', 'aLancar', 'aPagar', 'pago'] as const
 export type Estado = typeof ESTADOS[number]
-export type MesEstados = { mes: string; orcado: number; acima: number } & Record<Estado, number>
+export type MesEstados = { mes: string; orcado: number; acima: number; semLancar: number } & Record<Estado, number>
 
 export function mesesEntre(de: string, ate: string) {
   const out: string[] = []
@@ -322,7 +324,7 @@ export function comSaldoLivre(orcamento: LinhaOrcamento[], contas: Conta[], linh
 }
 
 export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento: LinhaOrcamento[], meses: string[]): MesEstados[] {
-  const out = new Map(meses.map(mes => [mes, { mes, orcado: 0, livre: 0, emAprovacao: 0, aLancar: 0, aPagar: 0, pago: 0, acima: 0 } as MesEstados]))
+  const out = new Map(meses.map(mes => [mes, { mes, orcado: 0, livre: 0, emAprovacao: 0, aLancar: 0, aPagar: 0, pago: 0, acima: 0, semLancar: 0 } as MesEstados]))
   const somar = (mes: string, campo: Exclude<keyof MesEstados, 'mes'>, v: number) => {
     const m = out.get(mes)
     if (m) m[campo] = cents(m[campo] + v)
@@ -330,12 +332,10 @@ export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento:
   const partes = dividir(contas, linhas)
   for (const x of partes) {
     const mes = mesDe(x.l)
-    if (x.l.status !== 'Autorizado') somar(mes, 'emAprovacao', x.l.valor)
-    else {
-      somar(mes, 'pago', x.pago)
-      somar(mes, 'aPagar', x.aPagar)
-      somar(mes, 'aLancar', x.aLancar)
-    }
+    // conta lançada conta como lançada em qualquer situação do pedido; o resto de um pedido pendente é "em aprovação"
+    somar(mes, 'pago', x.pago)
+    somar(mes, 'aPagar', x.aPagar)
+    somar(mes, x.l.status === 'Autorizado' ? 'aLancar' : 'emAprovacao', x.aLancar)
   }
   const orcado = new Map<string, { mes: string; valor: number }>()
   for (const o of orcamento) {
@@ -343,6 +343,7 @@ export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento:
     orcado.set(k, { mes: o.mes, valor: cents((orcado.get(k)?.valor ?? 0) + o.valor) })
     somar(o.mes, 'orcado', o.valor)
   }
+  for (const l of linhas) if (l.semLancar) somar(mesDe(l), 'semLancar', l.semLancar)
   const usado = consumo(partes)
   for (const k of new Set([...orcado.keys(), ...usado.keys()])) {
     const o = orcado.get(k)
@@ -452,13 +453,14 @@ export const atrasadas = (contas: Conta[], hoje: string) => contas
 
 // Pedidos aprovados de meses anteriores ao atual: quanto falta lançar e quanto já foi lançado e está em aberto.
 export function pedidosAntigos(contas: Conta[], linhas: LinhaPedido[], hoje: string) {
-  const m = new Map<number, { pedido_id: number; mes: string; parte: string; empresa: string; valor: number; aberto: number }>()
+  const m = new Map<number, { pedido_id: number; mes: string; parte: string; empresa: string; valor: number; aberto: number; pago: number }>()
   for (const x of dividir(contas, linhas)) {
     const { l } = x
     if (l.status !== 'Autorizado' || mesDe(l) >= hoje.slice(0, 7) || (x.aLancar <= 0 && x.aPagar <= 0)) continue
-    const p = m.get(l.pedido_id) ?? { pedido_id: l.pedido_id, mes: mesDe(l), parte: l.parte, empresa: l.empresa, valor: 0, aberto: 0 }
+    const p = m.get(l.pedido_id) ?? { pedido_id: l.pedido_id, mes: mesDe(l), parte: l.parte, empresa: l.empresa, valor: 0, aberto: 0, pago: 0 }
     p.valor = cents(p.valor + x.aLancar)
     p.aberto = cents(p.aberto + x.aPagar)
+    p.pago = cents(p.pago + x.pago)
     m.set(l.pedido_id, p)
   }
   return [...m.values()].sort((a, b) => b.valor - a.valor || b.aberto - a.aberto)

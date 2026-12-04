@@ -113,7 +113,7 @@ const [ed] = estadosPorMes(
     conta({ pedido_id: 9, valor_pagar: 40 }), conta({ pedido_id: 3, valor_pagar: 90 })],
   [linha({ pedido_id: 2, valor: 500 }), linha({ pedido_id: 9, valor: 40, status: 'Aguardando Autorização' }), linha({ pedido_id: 3, valor: 70 })],
   eo, ['2026-12'])
-assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 370, emAprovacao: 40, aLancar: 350, aPagar: 140, pago: 100, acima: 0 })
+assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 370, emAprovacao: 0, aLancar: 350, aPagar: 180, pago: 100, acima: 0, semLancar: 0 })
 assert.equal(ed.livre + ed.emAprovacao + ed.aLancar + ed.aPagar + ed.pago, ed.orcado)
 
 // recorte Tudo: saldo hoje é só o realizado; antigo fica fora da linha; menor saldo é procurado dia a dia
@@ -141,5 +141,13 @@ assert.deepEqual(faixaConciliacao(fc, { valor: 1000, data: '2026-12-01' }, { val
   { pct: 75, sistema: 800, diferenca: -50, partida: { valor: 950, data: '2026-12-01' } })
 assert.equal(faixaConciliacao(fc, { valor: 1000, data: '2026-12-01' }, null, hoje, '2026-12-01').partida, null)
 assert.equal(faixaConciliacao(fc, { valor: 1000, data: '2026-12-01' }, { valor: 750, data: '2026-11-30' }, hoje, '2026-12-01').partida, null)
+
+// pedido pendente com conta lançada: conta é lançada; só o resto fica em aprovação
+const [pe] = estadosPorMes([conta({ pedido_id: 9, valor_pagar: 30 })], [linha({ pedido_id: 9, valor: 100, status: 'Aguardando Autorização' })], [], ['2026-12'])
+assert.deepEqual([pe.aPagar, pe.emAprovacao, pe.aLancar], [30, 70, 0])
+// finalizado: a sobra fica fora do valor e aparece só em "sem lançar"
+const [fz] = estadosPorMes([conta({ pedido_id: 4, status: 3, valor_pagar: 60, valor_pagamento: 60 })], [linha({ pedido_id: 4, valor: 60, semLancar: 40, finalizado: true })],
+  [{ mes: '2026-12', valor: 100, saldo: 0, empresa: 'X', categoria: 'Y' }], ['2026-12'])
+assert.deepEqual([fz.pago, fz.aLancar, fz.livre, fz.semLancar], [60, 0, 40, 40])
 
 console.log('ok')

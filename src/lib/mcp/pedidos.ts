@@ -60,7 +60,7 @@ export function registrarPedidos(server: McpServer, s: SessionPayload) {
       cli.from(t.comentarios).select('usuario, comentario, data_comentario').eq('pedido_id', id).order('data_comentario', { ascending: false }).limit(10),
     ])
     return ok({
-      id: p.id, centro: p.empresa, categoria: p.categoria, [t.parte]: p[t.parte], valor: brl(p.valor_pedido as number), status: p.status,
+      id: p.id, centro: p.empresa, categoria: p.categoria, [t.parte]: p[t.parte], valor: brl(p.valor_pedido as number), status: p.finalizado_em ? 'Finalizado' : p.status,
       emergencia: p.emergencia, cancelado: p.cancelado, solicitado_em: p.data_solicitacao, autorizado_em: p.data_autorizacao,
       autorizado_por: p.usuario_autorizador, observacao: p.observacao,
       cronograma: (fluxo ?? []).map(f => ({ periodo: `${f.mes}/${f.ano}`, valor: brl(f.valor_referente), status: f.status })),

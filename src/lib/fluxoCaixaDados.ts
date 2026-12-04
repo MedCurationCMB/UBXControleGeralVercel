@@ -58,9 +58,9 @@ async function carregar(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projet
     todas((a, b) => db.from(tabela)
       .select(`id, pedido_id, data_vencimento, data_pagamento, valor_pagar, valor_pagamento, extrato_lancamento_id, ${status}, ${benef}, ${pedido}(empresa, categoria, ${parte}, status, cancelado, data_solicitacao)`)
       .eq('projeto_id', projetoId).order('id').range(a, b)),
-    todas((a, b) => db.from(pedido).select(`id, status, valor_pedido, empresa, categoria, ${parte}, data_solicitacao`).eq('projeto_id', projetoId)
+    todas((a, b) => db.from(pedido).select(`id, status, valor_pedido, empresa, categoria, ${parte}, data_solicitacao, finalizado_em`).eq('projeto_id', projetoId)
       .in('status', EM_ABERTO).not('cancelado', 'is', true).order('id').range(a, b)),
-    todas((a, b) => db.from(fluxo).select(`pedido_id, mes, ano, valor_referente, empresa, categoria, ${parte}, ${benef}`)
+    todas((a, b) => db.from(fluxo).select(`pedido_id, mes, ano, valor_referente, finalizado_sem_lancar, empresa, categoria, ${parte}, ${benef}`)
       .eq('projeto_id', projetoId).order('id').range(a, b)),
   ])
 
@@ -82,11 +82,15 @@ async function carregar(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projet
     }
   })
   const statusDoPedido = new Map(pedidos.map(p => [p.id as number, p.status as string]))
+  const finalizados = new Set(pedidos.filter(p => p.finalizado_em != null).map(p => p.id as number))
   const doPedido: LinhaPedido[] = linhas.filter(l => statusDoPedido.has(l.pedido_id as number)).map(l => ({
     pedido_id: l.pedido_id as number,
     mes: Number(l.mes),
     ano: Number(l.ano),
-    valor: Number(l.valor_referente),
+    // a sobra finalizada sai do valor: não é mais esperada nem consome orçamento
+    valor: Math.round((Number(l.valor_referente) - Number(l.finalizado_sem_lancar ?? 0)) * 100) / 100,
+    semLancar: Number(l.finalizado_sem_lancar ?? 0),
+    finalizado: finalizados.has(l.pedido_id as number),
     status: statusDoPedido.get(l.pedido_id as number)!,
     parte: (l[benef] ?? l[parte] ?? '') as string,
     empresa: (l.empresa ?? '') as string,
@@ -95,7 +99,7 @@ async function carregar(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projet
 
   const comParcela = new Set(linhas.map(l => l.pedido_id as number))
   const comData = datasPrevistas(lancadas, doPedido)
-  const consumo = linhasDeConsumo(doPedido, pedidos.map(p => ({
+  const consumo = linhasDeConsumo(doPedido, pedidos.filter(p => !finalizados.has(p.id as number)).map(p => ({
     pedido_id: p.id as number, valor: Number(p.valor_pedido), status: p.status as string, parte: (p[parte] ?? '') as string,
     empresa: (p.empresa ?? '') as string, categoria: (p.categoria ?? '') as string, data: p.data_solicitacao as string | null,
   })), comParcela, comData)
