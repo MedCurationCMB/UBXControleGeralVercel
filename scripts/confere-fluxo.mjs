@@ -1,6 +1,6 @@
 // Critério de aceite do Fluxo de Caixa nos dados reais (.env.local), SÓ LEITURA, em cada projeto:
 // contas em aberto da lista = linha de saldo = Pagamentos/Recebimentos (todos os meses), e em cada mês
-// livre + em aprovação + a lançar + a pagar + pago = orçado + acima.
+// livre + em aprovação + a lançar + a pagar + pago = orçado + acima + sem orçamento.
 // Uso: node scripts/confere-fluxo.mjs "<usuário owner>"
 import { readFileSync, existsSync } from 'node:fs'
 import { register } from 'node:module'
@@ -22,7 +22,7 @@ register(`data:text/javascript,${encodeURIComponent(`
   }`)}`)
 
 const { carregarFluxo } = await import('@/lib/fluxoCaixaDados')
-const { estadosPorMes, ESTADOS } = await import('@/lib/fluxoCaixa')
+const { estadosPorMes, consumoPorCelula, ESTADOS } = await import('@/lib/fluxoCaixa')
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY)
 const [nome] = process.argv.slice(2)
 const { data: us } = await db.from('usuarios').select('id, username').ilike('username', `%${nome}%`).eq('hierarquia', 'owner').limit(2)
@@ -62,7 +62,7 @@ for (const p of projetos) {
     }
     const recorte = soma(todos.map(m => m.aPagar))
     const total = soma(lista.map(c => Number(c.valor_pagar)))
-    const furos = todos.filter(m => Math.abs(soma(ESTADOS.map(e => m[e])) - (m.orcado + m.acima)) > 0.02)
+    const furos = todos.filter(m => Math.abs(soma(ESTADOS.map(e => m[e])) - (m.orcado + m.acima + m.semOrcamento)) > 0.02)
     const okLinha = Math.abs(linhaSaldo + d.semData.valor * 0 - total) < 0.02
     console.log(`${lado}: lista em aberto ${brl(total)} (${lista.length}) | linha de saldo ${brl(linhaSaldo)} | recortes (a pagar de todos os meses) ${brl(recorte)}${encerradas ? ` | de pedido encerrado ${brl(encerradas)}` : ''}`)
     console.log(`  linha = lista: ${okLinha ? 'ok' : `DIFERE ${brl(linhaSaldo - total)}`} | recortes = lista: ${Math.abs(recorte - total) < 0.02 ? 'ok' : `DIFERE ${brl(recorte - total)}`} | identidade por mês: ${furos.length ? `FURA em ${furos.map(m => m.mes).join(', ')}` : `ok em ${todos.length} meses`}`)
@@ -71,6 +71,22 @@ for (const p of projetos) {
     const dobradas = linhas.filter(l => l.direto && pelasParcelas.has(l.pedido_id))
     if (dobradas.length) console.log(`  CONTADAS DUAS VEZES: ${dobradas.length} linha(s), ${brl(soma(dobradas.map(l => l.valor)))}`)
     if (!okLinha || furos.length || dobradas.length) falhas++
+    // mesmo saldo na tela de Orçamento e na verificação de verba (docs/sql/2026-12-04-saldo-unico.sql)
+    const uso = consumoPorCelula(contas, linhas)
+    const reserva = new Map((lado === 'pagar' ? d.orcamento : d.orcamentoVendas).map(o => [`${o.empresa}|${o.categoria}|${o.mes}`, o.reserva ?? 0]))
+    let diferem = 0
+    for (let de = 0; ; de += 1000) {
+      const { data, error } = await db.from(lado === 'pagar' ? 'controle_orcamento' : 'controle_orcamento_receita')
+        .select('empresa, categoria, mes, ano, valor_pedidos_solicitados').eq('projeto_id', p.id).order('id').range(de, de + 999)
+      if (error) throw new Error(error.message)
+      for (const o of data) {
+        const k = `${o.empresa}|${o.categoria}|${o.ano}-${String(o.mes).padStart(2, '0')}`
+        if (Math.abs((uso.get(k)?.valor ?? 0) + (reserva.get(k) ?? 0) - Number(o.valor_pedidos_solicitados)) > 0.005) diferem++
+      }
+      if (data.length < 1000) break
+    }
+    console.log(`  saldo do banco = saldo do fluxo: ${diferem ? `DIFERE em ${diferem} célula(s)` : 'ok'}`)
+    if (diferem) falhas++
   }
   if (d.semData.qtd) console.log(`fora por falta de data: ${d.semData.qtd} conta(s), ${brl(d.semData.valor)}`)
 }

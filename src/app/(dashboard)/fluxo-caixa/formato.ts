@@ -10,6 +10,9 @@ export const TOM: Record<'livre' | 'emAprovacao' | 'aLancar' | 'aPagar' | 'pago'
   emAprovacao: { cor: '#dde0ea', contorno: '#5a6078', traco: '3 2' },
   livre: { cor: '#f1f2f7', contorno: '#b9bfd2' },
 }
+// nas vendas o orçamento é uma previsão
+export const NOME_ACIMA = { pagar: 'Acima do orçado', receber: 'Acima do previsto' }
+export const SEM_ORCAMENTO = 'Sem orçamento lançado'
 export const NOME_ESTADO = {
   pagar: { pago: 'pago', aPagar: 'a pagar', aLancar: 'a lançar', emAprovacao: 'em aprovação', livre: 'livre' },
   receber: { pago: 'recebido', aPagar: 'a receber', aLancar: 'a lançar', emAprovacao: 'em aprovação', livre: 'livre' },

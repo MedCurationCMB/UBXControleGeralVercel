@@ -166,9 +166,15 @@ const TABELA_ORCAMENTO = { pagar: 'controle_orcamento', receber: 'controle_orcam
 async function carregarOrcamento(db: Awaited<ReturnType<typeof clienteDoUsuario>>, projetoId: number, lado: TipoConta): Promise<LinhaOrcamento[]> {
   const orc = await todas((a, b) => db.from(TABELA_ORCAMENTO[lado]).select('empresa, categoria, mes, ano, valor_orcamento, saldo')
     .eq('projeto_id', projetoId).order('id').range(a, b))
+  // view sem RLS: filtrada pelo projeto, e só entra em linha de orçamento que o usuário já enxerga
+  const { data: reservas, error } = await createServerClient().from('realocacao_reservas').select('empresa, categoria, mes, ano, valor')
+    .eq('projeto_id', projetoId).eq('modulo', lado === 'pagar' ? 'pagamentos' : 'recebimentos')
+  if (error) throw new Error(error.message)
+  const reserva = new Map((reservas ?? []).map(r => [`${r.empresa}|${r.categoria}|${r.mes}|${r.ano}`, Number(r.valor)]))
   return orc.map(o => ({
     mes: `${o.ano}-${String(o.mes).padStart(2, '0')}`, valor: Number(o.valor_orcamento), saldo: Number(o.saldo),
     empresa: (o.empresa ?? '') as string, categoria: (o.categoria ?? '') as string,
+    reserva: reserva.get(`${o.empresa}|${o.categoria}|${o.mes}|${o.ano}`),
   }))
 }
 

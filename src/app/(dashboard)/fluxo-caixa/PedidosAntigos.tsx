@@ -41,15 +41,22 @@ export default function PedidosAntigos({ lado, antigos, linhas, aoMudar }: {
     if (!window.confirm(`${reabrindo ? 'Reabrir' : 'Finalizar'} ${escolhidos.length} pedido(s)?`)) return
     setSalvando(true)
     setAviso('')
-    const r = await fetch('/api/pedidos-status', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ modulo, ids: escolhidos, acao, motivo }),
-    })
-    const d = await r.json().catch(() => ({}))
+    // em lotes: cada pedido recalcula o orçamento, e um pedido só com centenas passaria do tempo do servidor
+    const resultados: { id: number; erro?: string }[] = []
+    let erro = ''
+    for (let i = 0; i < escolhidos.length && !erro; i += 25) {
+      const r = await fetch('/api/pedidos-status', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modulo, ids: escolhidos.slice(i, i + 25), acao, motivo }),
+      }).catch(() => null)
+      const d = await r?.json().catch(() => ({})) ?? {}
+      if (r?.ok) resultados.push(...d.resultados)
+      else erro = d.error ?? 'Erro ao alterar'
+      setAviso(`${resultados.length} de ${escolhidos.length} processado(s)...`)
+    }
     setSalvando(false)
-    if (!r.ok) return setAviso(d.error ?? 'Erro ao alterar')
-    const falhas = (d.resultados as { id: number; erro?: string }[]).filter(x => x.erro)
-    setAviso(`${escolhidos.length - falhas.length} feito(s).${falhas.length ? ` ${falhas.length} recusado(s): ${falhas.slice(0, 3).map(f => `#${f.id} ${f.erro}`).join('; ')}` : ''}`)
+    const falhas = resultados.filter(x => x.erro)
+    setAviso(`${resultados.length - falhas.length} feito(s).${falhas.length ? ` ${falhas.length} recusado(s): ${falhas.slice(0, 3).map(f => `#${f.id} ${f.erro}`).join('; ')}` : ''}${erro ? ` Interrompido: ${erro}` : ''}`)
     setMarcados([])
     setMotivo('')
     aoMudar()

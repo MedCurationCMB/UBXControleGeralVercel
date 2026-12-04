@@ -6,7 +6,7 @@ import {
   ESTADOS, atrasadas, estadosPorMes, mesesEntre, pedidosAntigos, vencimentosPorDia,
   type Conta, type Estado, type LinhaOrcamento, type LinhaPedido, type MesEstados,
 } from '@/lib/fluxoCaixa'
-import { brl, curto, dataBr, TOM } from './formato'
+import { brl, curto, dataBr, TOM, NOME_ACIMA, SEM_ORCAMENTO } from './formato'
 import PedidosAntigos from './PedidosAntigos'
 
 interface Props {
@@ -34,13 +34,13 @@ const NOMES = {
     cobertura: 'Quanto do aprovado já virou conta a receber', tabela: 'Do orçado ao recebido', atraso: 'Recebimentos em atraso', quem: 'Cliente',
   },
 }
-const CAMPOS = ['orcado', ...ESTADOS, 'acima', 'semLancar'] as const
+const CAMPOS = ['orcado', ...ESTADOS, 'acima', 'semOrcamento', 'semLancar'] as const
 const mesBr = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`
 const mil = (v: number) => `R$ ${curto(v)}`
 const total = (m: MesEstados) => m.aLancar + m.aPagar
-// traço na altura do orçado, só nos meses em que o comprometido passa dele
-function MarcaOrcado({ cx, cy, payload }: { cx?: number; cy?: number; payload?: { acima: number } }) {
-  if (!payload?.acima || cx == null || cy == null) return null
+// traço na altura do orçado, só nos meses em que a coluna passa dele (acima ou sem orçamento)
+function MarcaOrcado({ cx, cy, payload }: { cx?: number; cy?: number; payload?: { marca: number | null } }) {
+  if (payload?.marca == null || cx == null || cy == null) return null
   return <line x1={cx - 28} x2={cx + 28} y1={cy} y2={cy} stroke="#0A1938" strokeWidth={1.5} strokeDasharray="5 4" />
 }
 const pct = (m: MesEstados) => {
@@ -110,7 +110,8 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
     { nome: 'Orçado', forte: true, valor: m => m.orcado },
     ...estados.map(e => ({ nome: ROTULO[e], estado: e, valor: (m: MesEstados) => m[e] })),
     { nome: `${t.total} total`, forte: true, valor: total },
-    { nome: 'Acima do orçado', valor: m => m.acima },
+    { nome: NOME_ACIMA[lado], valor: m => m.acima },
+    { nome: SEM_ORCAMENTO, valor: m => m.semOrcamento },
     ...(comPedido || soma('semLancar') > 0 ? [{ nome: 'Finalizado sem lançar', valor: (m: MesEstados) => m.semLancar }] : []),
   ]
 
@@ -129,7 +130,12 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
       )}
 
       <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${comPedido ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
-        <Cartao titulo="Orçado no período" valor={brl(soma('orcado'))} sub={`${mil(soma('livre'))} ainda livre${soma('acima') > 0 ? ` · ${mil(soma('acima'))} acima do orçado` : ''}`} />
+        <Cartao titulo="Orçado no período" valor={soma('orcado') > 0 ? brl(soma('orcado')) : SEM_ORCAMENTO}
+          sub={[
+            soma('orcado') > 0 && `${mil(soma('livre'))} ainda livre`,
+            soma('acima') > 0 && `${mil(soma('acima'))} ${NOME_ACIMA[lado].toLowerCase()}`,
+            soma('semOrcamento') > 0 && `${mil(soma('semOrcamento'))} sem orçamento lançado`,
+          ].filter(Boolean).join(' · ')} />
         <Cartao titulo={`${t.total} no período`} valor={brl(soma('aLancar') + soma('aPagar'))}
           sub={comPedido || soma('aLancar') > 0 ? `${mil(soma('aLancar'))} a lançar + ${mil(soma('aPagar'))} lançado` : 'Tudo já lançado, sem pedido'} />
         <Cartao titulo={t.exposicao} valor={total(exposto) > 0 ? mesBr(exposto.mes) : '—'} sub={`${mil(total(exposto))} ainda em aberto`} />
@@ -140,7 +146,7 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-base font-semibold text-slate-800">{t.verba}</p>
-            <p className="text-sm text-slate-500">Cada coluna soma o orçado e, quando houver, o que passa dele. Toque num mês para ver os vencimentos por dia.</p>
+            <p className="text-sm text-slate-500">Cada coluna soma o orçado e, quando houver, o que passa dele ou não tem orçamento lançado. Toque num mês para ver os vencimentos por dia.</p>
           </div>
           <div className="flex gap-1.5">
             {[false, true].map(a => (
@@ -157,11 +163,11 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
               {ROTULO[e]}
             </span>
           ))}
-          {soma('acima') > 0 && <span className="flex items-center gap-1.5"><span className="inline-block w-4 border-t border-dashed border-slate-900" />Orçado, quando ultrapassado</span>}
+          {soma('acima') + soma('semOrcamento') > 0 && <span className="flex items-center gap-1.5"><span className="inline-block w-4 border-t border-dashed border-slate-900" />Linha do orçado</span>}
         </div>
         <div className="mt-3" style={{ width: '100%', height: 260 }}>
           <ResponsiveContainer>
-            <ComposedChart data={colunas.map(m => ({ ...m, marca: m.acima > 0 ? m.orcado : null }))} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} onClick={s => { if (s?.activeLabel) setEscolhido(String(s.activeLabel)) }}>
+            <ComposedChart data={colunas.map(m => ({ ...m, marca: m.acima + m.semOrcamento > 0 ? m.orcado : null }))} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} onClick={s => { if (s?.activeLabel) setEscolhido(String(s.activeLabel)) }}>
               <XAxis dataKey="mes" tickFormatter={mesBr} tick={{ fontSize: 11 }} />
               <YAxis tickFormatter={v => curto(Number(v))} tick={{ fontSize: 11 }} width={64} axisLine={false} tickLine={false} />
               <Tooltip labelFormatter={m => mesBr(String(m))} formatter={v => brl(Number(v))} />
@@ -177,7 +183,7 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
             <button key={m.mes} aria-pressed={m.mes === sel.mes} onClick={() => setEscolhido(m.mes)}
               className={`flex-1 min-w-16 min-h-11 py-1 text-center border-t-2 ${m.mes === sel.mes ? 'border-primary-700 font-semibold' : 'border-transparent'}`}>
               <span className="block text-xs text-slate-800">{mesBr(m.mes)}</span>
-              <span className="block text-[11px] text-slate-500">{m.acima > 0 ? `acima ${curto(m.acima)}` : `exp. ${curto(total(m))}`}</span>
+              <span className="block text-[11px] text-slate-500">{m.acima > 0 ? `acima ${curto(m.acima)}` : m.orcado === 0 && m.semOrcamento > 0 ? 'sem orçam.' : `exp. ${curto(total(m))}`}</span>
             </button>
           ))}
         </div>
@@ -238,7 +244,7 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
 
       <div className="card p-5">
         <p className="text-base font-semibold text-slate-800">{t.tabela}</p>
-        <p className="text-sm text-slate-500">{comPedido ? 'Os estados somam o orçado, pelo mês do pedido (ou da conta lançada direto).' : 'A conta consome o orçamento do mês em que vence.'} O que passa da verba aparece como acima do orçado{acumulado ? '. Acumulado' : ''}.</p>
+        <p className="text-sm text-slate-500">{comPedido ? 'Os estados somam o orçado, pelo mês do pedido (ou da conta lançada direto).' : 'A conta consome o orçamento do mês em que vence.'} O que passa da verba aparece como {NOME_ACIMA[lado].toLowerCase()}; onde não há orçamento, como sem orçamento lançado{acumulado ? '. Acumulado' : ''}.</p>
         <div className="overflow-x-auto mt-3">
           <table className="w-full text-sm">
             <thead>
@@ -254,7 +260,7 @@ export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento,
                     <span className="inline-block w-2.5 h-2.5 rounded-sm mr-2" style={r.estado ? { background: TOM[r.estado].cor, border: `1px solid ${TOM[r.estado].contorno}` } : undefined} />
                     {r.nome}
                   </td>
-                  {colunas.map(m => <td key={m.mes} className="table-cell text-right whitespace-nowrap">{r.valor(m).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>)}
+                  {colunas.map(m => <td key={m.mes} className="table-cell text-right whitespace-nowrap">{r.nome === 'Orçado' && m.orcado === 0 ? <span className="font-normal text-slate-400">sem orçamento</span> : r.valor(m).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>)}
                 </tr>
               ))}
             </tbody>

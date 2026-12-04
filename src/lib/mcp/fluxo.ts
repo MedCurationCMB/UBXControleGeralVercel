@@ -105,7 +105,7 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
   ] as const) {
     server.registerTool(v.nome, {
       description: `Recorte "${v.titulo}" do Fluxo de Caixa, por mês do pedido: orçado dividido em cinco estados que somam o orçado (saldo livre, em aprovação, aprovado a lançar, lançado ${v.aberto}, ${v.feito}), ` +
-        'mais o que passa dele ("acima do orçado"). Toda conta consome o orçamento do seu mês, centro e categoria, com ou sem pedido. Pedidos de meses anteriores aparecem à parte, com o que falta lançar e o que está em aberto. Só administrador.',
+        `mais o que passa dele ("${v.lado === 'pagar' ? 'acima do orçado' : 'acima do previsto'}") e o que está onde o orçado é zero ("sem orçamento lançado"). Toda conta consome o orçamento do seu mês, centro e categoria, com ou sem pedido. Pedidos de meses anteriores aparecem à parte, com o que falta lançar e o que está em aberto. Só administrador.`,
       inputSchema: {
         de: z.string().optional().describe('AAAA-MM'),
         ate: z.string().optional().describe('AAAA-MM'),
@@ -134,9 +134,9 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
       return ok([
         `${v.titulo} — ${s.projetoNome}, de ${desde} a ${fim}.`,
         ...meses.flatMap(m => [
-          '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}: orçado ${brl(m.orcado)}`,
+          '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}: ${m.orcado > 0 ? `orçado ${brl(m.orcado)}` : 'sem orçamento lançado'}`,
           `saldo livre ${brl(m.livre)} · em aprovação ${brl(m.emAprovacao)} · a lançar ${brl(m.aLancar)} · ${v.aberto} ${brl(m.aPagar)} · ${v.feito} ${brl(m.pago)}`,
-          `Total ${v.aberto}: ${brl(m.aLancar + m.aPagar)}${m.acima ? ` · acima do orçado ${brl(m.acima)}` : ''}${m.semLancar ? ` · finalizado sem lançar ${brl(m.semLancar)}` : ''}`,
+          `Total ${v.aberto}: ${brl(m.aLancar + m.aPagar)}${m.acima ? ` · acima do ${v.lado === 'pagar' ? 'orçado' : 'previsto'} ${brl(m.acima)}` : ''}${m.semOrcamento ? ` · sem orçamento lançado ${brl(m.semOrcamento)}` : ''}${m.semLancar ? ` · finalizado sem lançar ${brl(m.semLancar)}` : ''}`,
         ]),
         ...(antigo || antigoAberto ? ['', `Pedidos de meses anteriores (fora dos meses acima): ${brl(antigo)} a lançar e ${brl(antigoAberto)} lançados em aberto.`] : []),
       ].join('\n'))

@@ -97,13 +97,13 @@ const lc = linhasDeConsumo([linha({ pedido_id: 7, valor: 80 })], [ped({ pedido_i
 assert.deepEqual(lc.map(l => [l.pedido_id, l.mes, l.valor, l.conta ?? null]),
   [[7, 12, 80, null], [5, 1, 40, 'aberto'], [5, 12, 40, 'pago'], [5, 1, 20, null], [6, 10, 30, null]])
 
-// estouro: livre nunca negativo; o que passa vira "acima" e os estados continuam fechando
+// estouro: livre nunca negativo; o que passa vira "acima"; onde o orçado é zero é "sem orçamento"; os estados fecham
 const eo2 = [{ mes: '2026-12', valor: 50, saldo: 999, empresa: 'X', categoria: 'Y' }]
 const lancadas2 = [conta({ pedido_id: 5, data_vencimento: '2026-12-10', valor_pagar: 40 })]
 const linhas2 = [linha({ pedido_id: 5, valor: 40, direto: true, conta: 'aberto' }), linha({ pedido_id: 8, valor: 35 }), linha({ pedido_id: 8, empresa: 'Z', valor: 5 })]
 const [e2] = estadosPorMes(lancadas2, linhas2, eo2, ['2026-12'])
-assert.deepEqual([e2.orcado, e2.livre, e2.aPagar, e2.aLancar, e2.acima], [50, 0, 40, 40, 30])
-assert.equal(e2.livre + e2.emAprovacao + e2.aLancar + e2.aPagar + e2.pago, e2.orcado + e2.acima)
+assert.deepEqual([e2.orcado, e2.livre, e2.aPagar, e2.aLancar, e2.acima, e2.semOrcamento], [50, 0, 40, 40, 25, 5])
+assert.equal(e2.livre + e2.emAprovacao + e2.aLancar + e2.aPagar + e2.pago, e2.orcado + e2.acima + e2.semOrcamento)
 assert.deepEqual(comSaldoLivre([...eo2, { mes: '2027-01', valor: 10, saldo: 0, empresa: 'X', categoria: 'Y' }], lancadas2, linhas2).map(o => o.saldo), [0, 10])
 
 // cinco estados somam o orçado; conta acima do valor do pedido entra no comprometido
@@ -113,7 +113,7 @@ const [ed] = estadosPorMes(
     conta({ pedido_id: 9, valor_pagar: 40 }), conta({ pedido_id: 3, valor_pagar: 90 })],
   [linha({ pedido_id: 2, valor: 500 }), linha({ pedido_id: 9, valor: 40, status: 'Aguardando Autorização' }), linha({ pedido_id: 3, valor: 70 })],
   eo, ['2026-12'])
-assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 370, emAprovacao: 0, aLancar: 350, aPagar: 180, pago: 100, acima: 0, semLancar: 0 })
+assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 370, emAprovacao: 0, aLancar: 350, aPagar: 180, pago: 100, acima: 0, semOrcamento: 0, semLancar: 0 })
 assert.equal(ed.livre + ed.emAprovacao + ed.aLancar + ed.aPagar + ed.pago, ed.orcado)
 
 // recorte Tudo: saldo hoje é só o realizado; antigo fica fora da linha; menor saldo é procurado dia a dia
@@ -153,5 +153,10 @@ assert.deepEqual([fz.pago, fz.aLancar, fz.livre, fz.semLancar], [60, 0, 40, 40])
 // finalizado fica fora da lista de pedidos, mas entra pelas parcelas: a conta dele não conta duas vezes
 const parcelaFinal = [linha({ pedido_id: 4, valor: 60, semLancar: 40, finalizado: true })]
 assert.deepEqual(linhasDeConsumo(parcelaFinal, [], new Set([4]), [conta({ pedido_id: 4, status: 3, valor_pagar: 60, valor_pagamento: 60 })]), parcelaFinal)
+
+// reserva de realocação pendente: tira do saldo livre e aparece como em aprovação
+const comReserva = [{ mes: '2026-12', valor: 100, saldo: 0, empresa: 'X', categoria: 'Y', reserva: 30 }]
+const [er] = estadosPorMes([], [], comReserva, ['2026-12'])
+assert.deepEqual([er.livre, er.emAprovacao, comSaldoLivre(comReserva, [], [])[0].saldo], [70, 30, 70])
 
 console.log('ok')

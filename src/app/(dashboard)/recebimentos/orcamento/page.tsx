@@ -287,6 +287,8 @@ export default function OrcamentoVendasPage() {
   const [registrados, setRegistrados] = useState<OrcamentoRegistrado[]>([])
   const [empresasAll, setEmpresasAll] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
+  // o mesmo saldo do Fluxo de Caixa e da verificação de verba, por centro|categoria|mês|ano
+  const [saldos, setSaldos] = useState(new Map<string, { usado: number; saldo: number }>())
   const [showRegister, setShowRegister] = useState(false)
   const [username, setUsername] = useState('')
 
@@ -295,12 +297,15 @@ export default function OrcamentoVendasPage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [{ data: vig }, { data: reg }, { data: cats }, u] = await Promise.all([
+    const [{ data: vig }, { data: reg }, { data: cats }, u, { data: ctl }] = await Promise.all([
       supabase.from('registro_orcamento_analise_receita').select('*').order('empresa').order('categoria').order('ano').order('mes'),
       supabase.from('registro_orcamentos_receita').select('*').order('empresa').order('categoria').order('ano').order('mes'),
       supabase.from('categorias_receita').select('empresa'),
       fetch('/api/auth/me').then(r => r.json()).catch(() => ({})),
+      // mesma ordem dos vigentes: se o limite de 1000 linhas cortar, corta as mesmas
+      supabase.from('controle_orcamento_receita').select('empresa, categoria, mes, ano, valor_pedidos_solicitados, saldo').order('empresa').order('categoria').order('ano').order('mes'),
     ])
+    setSaldos(new Map((ctl ?? []).map(c => [`${c.empresa}|${c.categoria}|${c.mes}|${c.ano}`, { usado: Number(c.valor_pedidos_solicitados), saldo: Number(c.saldo) }])))
     setVigentes(vig ?? [])
     setRegistrados(reg ?? [])
     setEmpresasAll([...new Set((cats ?? []).map(r => r.empresa as string))].sort())
@@ -386,6 +391,9 @@ export default function OrcamentoVendasPage() {
                     <th className="table-cell font-medium text-center">Ano</th>
                     <th className="table-cell font-medium text-right">Orçamento Inicial</th>
                     <th className="table-cell font-medium text-right">Orçamento Vigente</th>
+                    <th className="table-cell font-medium text-right">Comprometido</th>
+                    <th className="table-cell font-medium text-right">Saldo</th>
+                    <th className="table-cell font-medium text-right">Acima do previsto</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -399,6 +407,17 @@ export default function OrcamentoVendasPage() {
                       <td className="table-cell text-right font-semibold text-slate-900">
                         {fmtMoeda(r.valor_orcamento_vigente)}
                       </td>
+                      {(() => {
+                        const x = saldos.get(`${r.empresa}|${r.categoria}|${r.mes}|${r.ano}`)
+                        const semOrcamento = !(Number(r.valor_orcamento_vigente) > 0)
+                        return (
+                          <>
+                            <td className="table-cell text-right">{fmtMoeda(x?.usado)}</td>
+                            <td className="table-cell text-right font-medium">{semOrcamento ? 'Sem orçamento lançado' : fmtMoeda(x && Math.max(x.saldo, 0))}</td>
+                            <td className={`table-cell text-right ${x && x.saldo < 0 && !semOrcamento ? 'text-red-600' : 'text-slate-400'}`}>{!semOrcamento && x && x.saldo < 0 ? fmtMoeda(-x.saldo) : '-'}</td>
+                          </>
+                        )
+                      })()}
                     </tr>
                   ))}
                 </tbody>

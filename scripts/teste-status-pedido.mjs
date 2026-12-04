@@ -23,13 +23,13 @@ const passo = m => console.log(`ok ${++passos} - ${m}`)
 const criados = []
 const orcamentos = [] // linhas de orçamento temporárias
 
-async function criar(modulo, valor, mes, ano) {
+async function criar(modulo, valor, mes, ano, comParcela = true) {
   const t = LADOS[modulo]
   const [{ nome: parte }] = await ok(db.from(t.partes).select('nome').eq('projeto_id', DEV).limit(1))
   const base = { projeto_id: DEV, empresa: 'Rhuan Financeiro', categoria: 'Financeiro', [t.parte]: parte }
   const p = await ok(db.from(t.pedido).insert({ ...base, valor_pedido: valor, status: 'Aguardando Autorização', observacao: 'TESTE STATUS', data_solicitacao: '2026-12-04' }).select('id').single())
   criados.push([modulo, p.id])
-  await ok(db.from(t.fluxo).insert({ ...base, pedido_id: p.id, mes, ano, valor_referente: valor, status: 'Aguardando Autorização' }))
+  if (comParcela) await ok(db.from(t.fluxo).insert({ ...base, pedido_id: p.id, mes, ano, valor_referente: valor, status: 'Aguardando Autorização' }))
   await ok(db.from(t.pedido).update({ status: 'Autorizado' }).eq('id', p.id))
   return p.id
 }
@@ -95,6 +95,15 @@ try {
     assert.equal((await ok(db.from(LADOS[modulo].contas).select('id').eq('pedido_id', id))).length, 0)
     passo(`${modulo}: desautoriza (recusa com paga; apaga as abertas)`)
 
+    // conta só em pedido autorizado; a que já existia continua podendo ser paga
+    await falha(conta(modulo, id, 10), /não está autorizado/i)
+    const antigo = await criar(modulo, 50, 10, 2026) // outro mês: segue em aberto e não pode pesar nas contas de 11 e 12
+    const velha = await ok(conta(modulo, antigo, 50))
+    await ok(db.from(LADOS[modulo].pedido).update({ status: 'Aguardando Autorização' }).eq('id', antigo))
+    await pagar(modulo, velha.id, 50)
+    await falha(conta(modulo, antigo, 1), /não está autorizado/i)
+    passo(`${modulo}: pedido não autorizado não recebe conta; a antiga ainda é paga`)
+
     // cancelar um finalizado limpa a finalização
     await ok(db.from(LADOS[modulo].pedido).update({ status: 'Autorizado' }).eq('id', id))
     await ok(acao('pedido_finalizar', modulo, id))
@@ -125,6 +134,25 @@ try {
       assert.deepEqual(hist.map(h => h.para), ['Finalizado', 'Autorizado'])
     }
     passo(`${modulo}: reabrir dá certo (mês passado e mês com saldo) e o orçamento acompanha`)
+
+    // saldo único (docs/sql/2026-12-04-saldo-unico.sql): sem parcela consome pelo valor e a conta leva para o mês do vencimento
+    const base = await consumido()
+    const direto = await criar(modulo, 70, 12, 2026, false)
+    assert.equal(await consumido(), base + 70)
+    const cd = await ok(conta(modulo, direto, 30))
+    assert.equal(await consumido(), base + 70)
+    await ok(db.from(LADOS[modulo].contas).update({ data_vencimento: '2027-01-10' }).eq('id', cd.id))
+    assert.equal(await consumido(), base)
+    await ok(db.from(LADOS[modulo].contas).delete().eq('id', cd.id))
+    assert.equal(await consumido(), base + 70)
+    passo(`${modulo}: pedido sem parcela consome verba e acompanha o vencimento da conta`)
+    // conta acima das parcelas consome a diferença
+    const curto = await criar(modulo, 100, 12, 2026)
+    await ok(db.from(LADOS[modulo].fluxo).update({ valor_referente: 60 }).eq('pedido_id', curto))
+    const antes = await consumido()
+    await ok(conta(modulo, curto, 80))
+    assert.equal(await consumido(), antes + 20)
+    passo(`${modulo}: conta acima da parcela consome o excesso`)
   }
 
   const [nome, url = 'http://localhost:3000'] = process.argv.slice(2)

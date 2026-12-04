@@ -6,7 +6,7 @@ import {
   ESTADOS, estadosPorMes, faixaConciliacao, itensDoOrcamento, mesesEntre, pedidosAntigos, resumoCaixa,
   type Camada, type Conta, type Item, type LinhaOrcamento, type LinhaPedido, type SaldoInicial,
 } from '@/lib/fluxoCaixa'
-import { brl, curto, dataBr, TOM, NOME_ESTADO } from './formato'
+import { brl, curto, dataBr, TOM, NOME_ESTADO, NOME_ACIMA, SEM_ORCAMENTO } from './formato'
 
 interface Props {
   dados: {
@@ -77,9 +77,9 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
     const doRecorte = linhas.filter(passa)
     const ids = new Set(doRecorte.map(l => l.pedido_id))
     const meses = estadosPorMes(contas.filter(c => passa(c) || (c.pedido_id != null && ids.has(c.pedido_id))), doRecorte, orcamento.filter(passa), mesesEntre(de, ate))
-    const total = (k: 'orcado' | 'acima' | typeof ESTADOS[number]) => meses.reduce((s, m) => s + m[k], 0)
+    const total = (k: 'orcado' | 'acima' | 'semOrcamento' | typeof ESTADOS[number]) => meses.reduce((s, m) => s + m[k], 0)
     const estados = ESTADOS.map(e => ({ e, v: total(e) })).filter(x => x.v > 0 || !dados.semPedido[lado] || (x.e !== 'emAprovacao' && x.e !== 'aLancar'))
-    return { lado, nome, orcado: total('orcado'), acima: total('acima'), estados }
+    return { lado, nome, orcado: total('orcado'), acima: total('acima'), semOrcamento: total('semOrcamento'), estados }
   }), [dados, passa, de, ate])
 
   const linhas = useMemo(() => {
@@ -212,7 +212,7 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
             return (
               <div key={x.lado}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-slate-800">{x.nome} <span className="font-normal text-slate-500">orçado {brl(x.orcado)}</span></p>
+                  <p className="text-sm font-semibold text-slate-800">{x.nome} <span className="font-normal text-slate-500">{x.orcado > 0 ? `orçado ${brl(x.orcado)}` : SEM_ORCAMENTO.toLowerCase()}</span></p>
                   <button className="btn-secondary text-sm" onClick={() => verDetalhe(x.lado)}>Ver detalhe</button>
                 </div>
                 <div className="flex gap-0.5 h-2.5 mt-2">
@@ -223,7 +223,8 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
                 <p className="text-xs text-slate-500 mt-1.5">
                   {[...x.estados].reverse().map(e => `${NOME_ESTADO[x.lado][e.e]} ${mil(e.v)}`).join(' · ')}
                 </p>
-                {x.acima > 0 && <p className="text-xs font-semibold text-slate-800 mt-0.5">Acima do orçado: {brl(x.acima)}</p>}
+                {x.acima > 0 && <p className="text-xs font-semibold text-slate-800 mt-0.5">{NOME_ACIMA[x.lado]}: {brl(x.acima)}</p>}
+                {x.semOrcamento > 0 && <p className="text-xs font-semibold text-slate-800 mt-0.5">{SEM_ORCAMENTO}: {brl(x.semOrcamento)}</p>}
               </div>
             )
           })}

@@ -157,7 +157,8 @@ export function mesesSemExtrato(periodos: { de: string; ate: string }[], de: str
 
 // ---- Pedidos, contas e orçamento ----
 
-export interface LinhaOrcamento { mes: string; valor: number; saldo: number; empresa: string; categoria: string } // mes: 'AAAA-MM'
+// mes: 'AAAA-MM'. reserva: realocação aguardando autorização (conta como em aprovação)
+export interface LinhaOrcamento { mes: string; valor: number; saldo: number; empresa: string; categoria: string; reserva?: number }
 
 const mesDe = (l: { ano: number; mes: number }) => `${l.ano}-${String(l.mes).padStart(2, '0')}`
 const paga = (c: Conta) => c.status === 3 || c.valor_pagamento != null
@@ -257,12 +258,12 @@ export function linhasDeConsumo(parcelas: LinhaPedido[], pedidos: PedidoSemFluxo
 // ---- Recorte Tudo ----
 
 // Os cinco estados, pelo mês da parcela (ou da conta direta): livre + em aprovação + a lançar + a pagar + pago =
-// orçado + acima. Toda conta consome o orçamento do mês, centro e categoria dela, com ou sem pedido; onde não há
-// orçamento lançado o orçado é zero. "Pago" e "a pagar" usam o valor da conta (juros não contam).
-// ponytail: reserva de realocação pendente (no saldo da tela de Orçamento) não entra; somar se passar a ser usada.
+// orçado + acima + sem orçamento. Toda conta consome o orçamento do mês, centro e categoria dela, com ou sem pedido.
+// Onde o orçado é zero o consumo é "sem orçamento lançado"; "acima" só existe onde há orçamento e ele passou.
+// "Pago" e "a pagar" usam o valor da conta (juros não contam).
 export const ESTADOS = ['livre', 'emAprovacao', 'aLancar', 'aPagar', 'pago'] as const
 export type Estado = typeof ESTADOS[number]
-export type MesEstados = { mes: string; orcado: number; acima: number; semLancar: number } & Record<Estado, number>
+export type MesEstados = { mes: string; orcado: number; acima: number; semOrcamento: number; semLancar: number } & Record<Estado, number>
 
 export function mesesEntre(de: string, ate: string) {
   const out: string[] = []
@@ -311,6 +312,9 @@ function consumo(partes: ReturnType<typeof dividir>) {
   return m
 }
 
+// Consumo por 'empresa|categoria|AAAA-MM': a mesma conta que o banco guarda em valor_pedidos_solicitados
+export const consumoPorCelula = (contas: Conta[], linhas: LinhaPedido[]) => consumo(dividir(contas, linhas))
+
 // Orçamento com o saldo livre calculado pelo consumo acima (nunca negativo)
 export function comSaldoLivre(orcamento: LinhaOrcamento[], contas: Conta[], linhas: LinhaPedido[]): LinhaOrcamento[] {
   const usado = consumo(dividir(contas, linhas))
@@ -319,14 +323,14 @@ export function comSaldoLivre(orcamento: LinhaOrcamento[], contas: Conta[], linh
   const visto = new Set<string>()
   return orcamento.map(o => {
     const k = celula(o, o.mes)
-    const saldo = visto.has(k) ? 0 : Math.max(cents(orcado.get(k)! - (usado.get(k)?.valor ?? 0)), 0)
+    const saldo = visto.has(k) ? 0 : Math.max(cents(orcado.get(k)! - (usado.get(k)?.valor ?? 0) - (o.reserva ?? 0)), 0)
     visto.add(k)
     return { ...o, saldo }
   })
 }
 
 export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento: LinhaOrcamento[], meses: string[]): MesEstados[] {
-  const out = new Map(meses.map(mes => [mes, { mes, orcado: 0, livre: 0, emAprovacao: 0, aLancar: 0, aPagar: 0, pago: 0, acima: 0, semLancar: 0 } as MesEstados]))
+  const out = new Map(meses.map(mes => [mes, { mes, orcado: 0, livre: 0, emAprovacao: 0, aLancar: 0, aPagar: 0, pago: 0, acima: 0, semOrcamento: 0, semLancar: 0 } as MesEstados]))
   const somar = (mes: string, campo: Exclude<keyof MesEstados, 'mes'>, v: number) => {
     const m = out.get(mes)
     if (m) m[campo] = cents(m[campo] + v)
@@ -347,11 +351,18 @@ export function estadosPorMes(contas: Conta[], linhas: LinhaPedido[], orcamento:
   }
   for (const l of linhas) if (l.semLancar) somar(mesDe(l), 'semLancar', l.semLancar)
   const usado = consumo(partes)
+  for (const o of orcamento) {
+    if (!o.reserva) continue
+    somar(o.mes, 'emAprovacao', o.reserva)
+    const k = celula(o, o.mes)
+    usado.set(k, { mes: o.mes, valor: cents((usado.get(k)?.valor ?? 0) + o.reserva) })
+  }
   for (const k of new Set([...orcado.keys(), ...usado.keys()])) {
     const o = orcado.get(k)
     const u = usado.get(k)
     const mes = (o ?? u)!.mes
-    const sobra = cents((o?.valor ?? 0) - (u?.valor ?? 0))
+    if (!o || o.valor <= 0) { somar(mes, 'semOrcamento', u?.valor ?? 0); continue }
+    const sobra = cents(o.valor - (u?.valor ?? 0))
     somar(mes, sobra >= 0 ? 'livre' : 'acima', Math.abs(sobra))
   }
   return [...out.values()]
