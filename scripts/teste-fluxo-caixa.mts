@@ -150,4 +150,8 @@ const [fz] = estadosPorMes([conta({ pedido_id: 4, status: 3, valor_pagar: 60, va
   [{ mes: '2026-12', valor: 100, saldo: 0, empresa: 'X', categoria: 'Y' }], ['2026-12'])
 assert.deepEqual([fz.pago, fz.aLancar, fz.livre, fz.semLancar], [60, 0, 40, 40])
 
+// finalizado fica fora da lista de pedidos, mas entra pelas parcelas: a conta dele não conta duas vezes
+const parcelaFinal = [linha({ pedido_id: 4, valor: 60, semLancar: 40, finalizado: true })]
+assert.deepEqual(linhasDeConsumo(parcelaFinal, [], new Set([4]), [conta({ pedido_id: 4, status: 3, valor_pagar: 60, valor_pagamento: 60 })]), parcelaFinal)
+
 console.log('ok')

@@ -66,7 +66,11 @@ for (const p of projetos) {
     const okLinha = Math.abs(linhaSaldo + d.semData.valor * 0 - total) < 0.02
     console.log(`${lado}: lista em aberto ${brl(total)} (${lista.length}) | linha de saldo ${brl(linhaSaldo)} | recortes (a pagar de todos os meses) ${brl(recorte)}${encerradas ? ` | de pedido encerrado ${brl(encerradas)}` : ''}`)
     console.log(`  linha = lista: ${okLinha ? 'ok' : `DIFERE ${brl(linhaSaldo - total)}`} | recortes = lista: ${Math.abs(recorte - total) < 0.02 ? 'ok' : `DIFERE ${brl(recorte - total)}`} | identidade por mês: ${furos.length ? `FURA em ${furos.map(m => m.mes).join(', ')}` : `ok em ${todos.length} meses`}`)
-    if (!okLinha || furos.length) falhas++
+    // pedido que entra pelas parcelas não pode ter a conta somada de novo
+    const pelasParcelas = new Set(linhas.filter(l => !l.direto).map(l => l.pedido_id))
+    const dobradas = linhas.filter(l => l.direto && pelasParcelas.has(l.pedido_id))
+    if (dobradas.length) console.log(`  CONTADAS DUAS VEZES: ${dobradas.length} linha(s), ${brl(soma(dobradas.map(l => l.valor)))}`)
+    if (!okLinha || furos.length || dobradas.length) falhas++
   }
   if (d.semData.qtd) console.log(`fora por falta de data: ${d.semData.qtd} conta(s), ${brl(d.semData.valor)}`)
 }

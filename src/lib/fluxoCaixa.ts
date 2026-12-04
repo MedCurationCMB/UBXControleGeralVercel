@@ -226,12 +226,14 @@ export function datasPrevistas(contas: Conta[], parcelas: LinhaPedido[]): Conta[
 // `comParcela`: pedidos que têm parcelas (mesmo encerrados).
 export function linhasDeConsumo(parcelas: LinhaPedido[], pedidos: PedidoSemFluxo[], comParcela: Set<number>, contas: Conta[]): LinhaPedido[] {
   const aberto = new Map(pedidos.map(p => [p.pedido_id, p]))
+  // quem já entra pelas parcelas (inclusive finalizado, que não vem em `pedidos`): as contas não contam de novo
+  const pelasParcelas = new Set(parcelas.map(l => l.pedido_id))
   const linha = (mes: string) => ({ ano: Number(mes.slice(0, 4)), mes: Number(mes.slice(5, 7)), direto: true })
   const diretas: LinhaPedido[] = []
   const lancado = new Map<number, { valor: number; mes: string }>()
   for (const c of contas) {
     if (c.pedido_id == null || !contaVale(c)) continue
-    if (comParcela.has(c.pedido_id) && aberto.has(c.pedido_id)) continue
+    if (pelasParcelas.has(c.pedido_id)) continue
     const quando = dia(c.data_vencimento) ?? dia(c.data_prevista ?? null) ?? dia(c.data_pagamento)
     if (!quando) continue
     const valor = Number(c.valor_pagar ?? 0)
