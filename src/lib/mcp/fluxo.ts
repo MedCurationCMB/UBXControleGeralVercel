@@ -92,7 +92,7 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
       ...(d.antigos.saida || d.antigos.entrada
         ? [`${incluir_antigos ? 'Incluídos em hoje' : 'Fora do fluxo'}: pedidos de meses anteriores ainda não lançados (a pagar ${brl(Math.abs(d.antigos.saida))}, a receber ${brl(d.antigos.entrada)}).`]
         : []),
-      ...(d.semData ? [`${d.semData} conta(s) sem vencimento nem pagamento ficaram fora.`] : []),
+      ...(d.semData.qtd ? [`${d.semData.qtd} conta(s), ${brl(d.semData.valor)}, ficaram fora por falta de data.`] : []),
       ...(detalhar ? ['', 'Lançamentos:', listar(linhas, linhaItem)] : []),
     ].join('\n'))
   })
@@ -104,7 +104,7 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
   ] as const) {
     server.registerTool(v.nome, {
       description: `Recorte "${v.titulo}" do Fluxo de Caixa, por mês do pedido: orçado dividido em cinco estados que somam o orçado (saldo livre, em aprovação, aprovado a lançar, lançado ${v.aberto}, ${v.feito}), ` +
-        'além do que fica fora do orçamento (lançado direto) e das contas acima do valor do pedido. O que falta lançar de pedidos de meses anteriores aparece à parte. Só administrador.',
+        'mais o que passa dele ("acima do orçado"). Toda conta consome o orçamento do seu mês, centro e categoria, com ou sem pedido. Pedidos de meses anteriores aparecem à parte, com o que falta lançar e o que está em aberto. Só administrador.',
       inputSchema: {
         de: z.string().optional().describe('AAAA-MM'),
         ate: z.string().optional().describe('AAAA-MM'),
@@ -127,16 +127,17 @@ export function registrarFluxo(server: McpServer, s: SessionPayload) {
       const ids = new Set(linhas.map(l => l.pedido_id))
       const contas = d.contas.filter(c => passa(c) || (c.pedido_id != null && ids.has(c.pedido_id)))
       const meses = estadosPorMes(contas, linhas, d.orcamento.filter(passa), mesesEntre(desde, fim))
-      const antigo = soma(pedidosAntigos(contas, linhas, d.hoje))
+      const antigos = pedidosAntigos(contas, linhas, d.hoje)
+      const antigo = soma(antigos)
+      const antigoAberto = soma(antigos.map(p => ({ valor: p.aberto })))
       return ok([
         `${v.titulo} — ${s.projetoNome}, de ${desde} a ${fim}.`,
         ...meses.flatMap(m => [
           '', `${m.mes.slice(5)}/${m.mes.slice(0, 4)}: orçado ${brl(m.orcado)}`,
           `saldo livre ${brl(m.livre)} · em aprovação ${brl(m.emAprovacao)} · a lançar ${brl(m.aLancar)} · ${v.aberto} ${brl(m.aPagar)} · ${v.feito} ${brl(m.pago)}`,
-          `Total ${v.aberto}: ${brl(m.aLancar + m.aPagar + m.foraAberto)}${m.foraAberto ? ` (do orçamento ${brl(m.aLancar + m.aPagar)} + fora do orçamento ${brl(m.foraAberto)})` : ''}`,
-          ...(m.fora || m.excesso ? [`Fora do orçamento ${brl(m.fora)} · contas acima do pedido ${brl(m.excesso)}`] : []),
+          `Total ${v.aberto}: ${brl(m.aLancar + m.aPagar)}${m.acima ? ` · acima do orçado ${brl(m.acima)}` : ''}`,
         ]),
-        ...(antigo ? ['', `A lançar em pedidos de meses anteriores (fora dos meses acima): ${brl(antigo)}.`] : []),
+        ...(antigo || antigoAberto ? ['', `Pedidos de meses anteriores (fora dos meses acima): ${brl(antigo)} a lançar e ${brl(antigoAberto)} lançados em aberto.`] : []),
       ].join('\n'))
     })
   }

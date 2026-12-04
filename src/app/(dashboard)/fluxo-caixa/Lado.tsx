@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
+import { BarChart, ComposedChart, Bar, Scatter, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import {
   ESTADOS, atrasadas, estadosPorMes, mesesEntre, pedidosAntigos, vencimentosPorDia,
   type Conta, type Estado, type LinhaOrcamento, type LinhaPedido, type MesEstados,
@@ -11,6 +11,7 @@ import { brl, curto, dataBr, TOM } from './formato'
 
 interface Props {
   lado: 'pagar' | 'receber'
+  semPedido: boolean // fluxo 3: a conta é lançada direto
   hoje: string
   contas: Conta[]
   linhas: LinhaPedido[]
@@ -32,12 +33,15 @@ const NOMES = {
     cobertura: 'Quanto do aprovado já virou conta a receber', tabela: 'Do orçado ao recebido', atraso: 'Recebimentos em atraso', quem: 'Cliente',
   },
 }
-const CAMPOS = ['orcado', ...ESTADOS, 'fora', 'foraAberto', 'excesso'] as const
+const CAMPOS = ['orcado', ...ESTADOS, 'acima'] as const
 const mesBr = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`
 const mil = (v: number) => `R$ ${curto(v)}`
-const noOrcamento = (m: MesEstados) => m.aLancar + m.aPagar
-// o total soma o que está fora do orçamento (venda ou compra lançada direto), mostrado separado
-const total = (m: MesEstados) => noOrcamento(m) + m.foraAberto
+const total = (m: MesEstados) => m.aLancar + m.aPagar
+// traço na altura do orçado, só nos meses em que o comprometido passa dele
+function MarcaOrcado({ cx, cy, payload }: { cx?: number; cy?: number; payload?: { acima: number } }) {
+  if (!payload?.acima || cx == null || cy == null) return null
+  return <line x1={cx - 28} x2={cx + 28} y1={cy} y2={cy} stroke="#0A1938" strokeWidth={1.5} strokeDasharray="5 4" />
+}
 const pct = (m: MesEstados) => {
   const aprovado = m.aLancar + m.aPagar + m.pago
   return aprovado ? Math.round(((m.aPagar + m.pago) / aprovado) * 100) : 0
@@ -53,7 +57,7 @@ function Cartao({ titulo, valor, sub }: { titulo: string; valor: string; sub: st
   )
 }
 
-export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, empresa, categoria }: Props) {
+export default function Lado({ lado, semPedido, hoje, contas, linhas, orcamento, de, ate, empresa, categoria }: Props) {
   const t = NOMES[lado]
   const [acumulado, setAcumulado] = useState(false)
   const [escolhido, setEscolhido] = useState('')
@@ -94,27 +98,27 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
   const comData = dias.reduce((s, d) => s + d.valor, 0)
   const maiorDia = dias.reduce((a, d) => (d.valor > a.valor ? d : a))
   const totalAntigo = antigos.reduce((s, p) => s + p.valor, 0)
+  const antigoAberto = antigos.reduce((s, p) => s + p.aberto, 0)
+  // projeto sem pedido não tem "em aprovação" nem "a lançar" (só aparecem se sobrou valor de antes)
+  const estados = ESTADOS.filter(e => !semPedido || (e !== 'emAprovacao' && e !== 'aLancar') || soma(e) > 0)
+  const comPedido = !semPedido
   const totalAtraso = atraso.reduce((s, a) => s + a.valor, 0)
 
   const ROTULO: Record<Estado, string> = { livre: 'Saldo livre', emAprovacao: 'Em aprovação', aLancar: 'Aprovado, a lançar', aPagar: t.lancado, pago: t.pago }
   const linhasTabela: { nome: string; forte?: boolean; estado?: Estado; valor: (m: MesEstados) => number }[] = [
     { nome: 'Orçado', forte: true, valor: m => m.orcado },
-    ...ESTADOS.map(e => ({ nome: ROTULO[e], estado: e, valor: (m: MesEstados) => m[e] })),
-    ...(soma('foraAberto') > 0 ? [
-      { nome: `${t.total} do orçamento`, valor: noOrcamento },
-      { nome: `${t.total} fora do orçamento`, valor: (m: MesEstados) => m.foraAberto },
-    ] : []),
+    ...estados.map(e => ({ nome: ROTULO[e], estado: e, valor: (m: MesEstados) => m[e] })),
     { nome: `${t.total} total`, forte: true, valor: total },
-    ...(soma('excesso') > 0 ? [{ nome: 'Contas acima do pedido', valor: (m: MesEstados) => m.excesso }] : []),
+    { nome: 'Acima do orçado', valor: m => m.acima },
   ]
 
   return (
     <div className="space-y-5">
-      {lado === 'pagar' && totalAntigo > 0 && (
+      {totalAntigo > 0 && (
         <div className="card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-slate-800 flex-1 min-w-60">
-              <span className="font-semibold">{brl(totalAntigo)} a lançar em pedidos anteriores a {mesBr(atual)}.</span> Fica fora dos gráficos para não distorcer a escala.
+              <span className="font-semibold">Pedidos anteriores a {mesBr(atual)}: {brl(totalAntigo)} a lançar e {brl(antigoAberto)} lançados em aberto.</span> Ficam fora dos gráficos para não distorcer a escala.
             </p>
             <button className="btn-secondary text-sm" aria-expanded={revisar} onClick={() => setRevisar(v => !v)}>{revisar ? 'Fechar lista' : 'Revisar pedidos antigos'}</button>
           </div>
@@ -125,16 +129,18 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
                   <tr className="text-left text-slate-500 border-b border-slate-100">
                     {['Pedido', 'Mês', t.quem, 'Centro de resultado'].map(c => <th key={c} className="table-cell font-medium">{c}</th>)}
                     <th className="table-cell font-medium text-right">Falta lançar</th>
+                    <th className="table-cell font-medium text-right">Lançado em aberto</th>
                   </tr>
                 </thead>
                 <tbody>
                   {antigos.map(p => (
                     <tr key={p.pedido_id} className="table-row">
-                      <td className="table-cell"><Link className="text-primary-700 underline" href={`/pagamentos/acompanhar/${p.pedido_id}`}>#{p.pedido_id}</Link></td>
+                      <td className="table-cell"><Link className="text-primary-700 underline" href={`/${lado === 'pagar' ? 'pagamentos' : 'recebimentos'}/acompanhar/${p.pedido_id}`}>#{p.pedido_id}</Link></td>
                       <td className="table-cell">{mesBr(p.mes)}</td>
                       <td className="table-cell">{p.parte}</td>
                       <td className="table-cell">{p.empresa}</td>
                       <td className="table-cell text-right whitespace-nowrap">{brl(p.valor)}</td>
+                      <td className="table-cell text-right whitespace-nowrap">{brl(p.aberto)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -144,19 +150,19 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Cartao titulo="Orçado no período" valor={brl(soma('orcado'))} sub={`${mil(soma('livre'))} ainda livre`} />
-        <Cartao titulo={`${t.total} no período`} valor={brl(soma('aLancar') + soma('aPagar') + soma('foraAberto'))}
-          sub={`${mil(soma('aLancar'))} a lançar + ${mil(soma('aPagar'))} lançado${soma('foraAberto') > 0 ? ` + ${mil(soma('foraAberto'))} fora do orçamento` : ''}`} />
+      <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${comPedido ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+        <Cartao titulo="Orçado no período" valor={brl(soma('orcado'))} sub={`${mil(soma('livre'))} ainda livre${soma('acima') > 0 ? ` · ${mil(soma('acima'))} acima do orçado` : ''}`} />
+        <Cartao titulo={`${t.total} no período`} valor={brl(soma('aLancar') + soma('aPagar'))}
+          sub={comPedido || soma('aLancar') > 0 ? `${mil(soma('aLancar'))} a lançar + ${mil(soma('aPagar'))} lançado` : 'Tudo já lançado, sem pedido'} />
         <Cartao titulo={t.exposicao} valor={total(exposto) > 0 ? mesBr(exposto.mes) : '—'} sub={`${mil(total(exposto))} ainda em aberto`} />
-        <Cartao titulo="Mês com mais a lançar" valor={falta.aLancar > 0 ? mesBr(falta.mes) : '—'} sub={falta.aLancar > 0 ? `Faltam ${mil(falta.aLancar)}, ${pct(falta)}% lançado` : 'Nada a lançar'} />
+        {comPedido && <Cartao titulo="Mês com mais a lançar" valor={falta.aLancar > 0 ? mesBr(falta.mes) : '—'} sub={falta.aLancar > 0 ? `Faltam ${mil(falta.aLancar)}, ${pct(falta)}% lançado` : 'Nada a lançar'} />}
       </div>
 
       <div className="card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-base font-semibold text-slate-800">{t.verba}</p>
-            <p className="text-sm text-slate-500">Cada coluna soma o orçado. Toque num mês para ver os vencimentos por dia.</p>
+            <p className="text-sm text-slate-500">Cada coluna soma o orçado e, quando houver, o que passa dele. Toque num mês para ver os vencimentos por dia.</p>
           </div>
           <div className="flex gap-1.5">
             {[false, true].map(a => (
@@ -167,23 +173,25 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
           </div>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-xs text-slate-600">
-          {ESTADOS.map(e => (
+          {estados.map(e => (
             <span key={e} className="flex items-center gap-1.5">
               <span className="inline-block w-3 h-3 rounded-sm" style={{ background: TOM[e].cor, border: `1px ${TOM[e].traco ? 'dashed' : 'solid'} ${TOM[e].contorno}` }} />
               {ROTULO[e]}
             </span>
           ))}
+          {soma('acima') > 0 && <span className="flex items-center gap-1.5"><span className="inline-block w-4 border-t border-dashed border-slate-900" />Orçado, quando ultrapassado</span>}
         </div>
         <div className="mt-3" style={{ width: '100%', height: 260 }}>
           <ResponsiveContainer>
-            <BarChart data={colunas} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} onClick={s => { if (s?.activeLabel) setEscolhido(String(s.activeLabel)) }}>
+            <ComposedChart data={colunas.map(m => ({ ...m, marca: m.acima > 0 ? m.orcado : null }))} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} onClick={s => { if (s?.activeLabel) setEscolhido(String(s.activeLabel)) }}>
               <XAxis dataKey="mes" tickFormatter={mesBr} tick={{ fontSize: 11 }} />
               <YAxis tickFormatter={v => curto(Number(v))} tick={{ fontSize: 11 }} width={64} axisLine={false} tickLine={false} />
               <Tooltip labelFormatter={m => mesBr(String(m))} formatter={v => brl(Number(v))} />
-              {[...ESTADOS].reverse().map(e => (
+              {[...estados].reverse().map(e => (
                 <Bar key={e} dataKey={e} name={ROTULO[e]} stackId="verba" fill={TOM[e].cor} stroke={TOM[e].contorno} strokeDasharray={TOM[e].traco} maxBarSize={44} isAnimationActive={false} />
               ))}
-            </BarChart>
+              <Scatter dataKey="marca" name="Orçado" shape={<MarcaOrcado />} isAnimationActive={false} />
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
         <div className="flex gap-1 overflow-x-auto mt-2">
@@ -191,14 +199,14 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
             <button key={m.mes} aria-pressed={m.mes === sel.mes} onClick={() => setEscolhido(m.mes)}
               className={`flex-1 min-w-16 min-h-11 py-1 text-center border-t-2 ${m.mes === sel.mes ? 'border-primary-700 font-semibold' : 'border-transparent'}`}>
               <span className="block text-xs text-slate-800">{mesBr(m.mes)}</span>
-              <span className="block text-[11px] text-slate-500">exp. {curto(total(m))}</span>
+              <span className="block text-[11px] text-slate-500">{m.acima > 0 ? `acima ${curto(m.acima)}` : `exp. ${curto(total(m))}`}</span>
             </button>
           ))}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="card p-5 min-w-0">
+      <div className={`grid grid-cols-1 gap-5 ${comPedido ? 'lg:grid-cols-2' : ''}`}>
+        {comPedido &&<div className="card p-5 min-w-0">
           <p className="text-base font-semibold text-slate-800">{t.cobertura}</p>
           <p className="text-sm text-slate-500">O trecho claro é o que ainda falta lançar em cada mês.</p>
           <div className="space-y-3.5 mt-4">
@@ -220,7 +228,7 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
             ))}
             {meses.every(m => m.aLancar + m.aPagar + m.pago === 0) && <p className="text-sm text-slate-400">Nada aprovado no período.</p>}
           </div>
-        </div>
+        </div>}
 
         <div className="card p-5 min-w-0">
           <p className="text-base font-semibold text-slate-800">Vencimentos por dia em {mesBr(sel.mes)}</p>
@@ -242,17 +250,17 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
               <p className="text-xs text-slate-500">Em aberto com vencimento no mês</p>
               <p className="text-lg font-semibold text-slate-900">{brl(comData)}</p>
             </div>
-            <div className="flex-1 min-w-40 rounded-lg border border-dashed border-slate-500 p-3">
+            {(comPedido || sel.aLancar > 0) && <div className="flex-1 min-w-40 rounded-lg border border-dashed border-slate-500 p-3">
               <p className="text-xs text-slate-700">A lançar no mês, ainda sem dia</p>
               <p className="text-lg font-semibold text-slate-900">{brl(sel.aLancar)}</p>
-            </div>
+            </div>}
           </div>
         </div>
       </div>
 
       <div className="card p-5">
         <p className="text-base font-semibold text-slate-800">{t.tabela}</p>
-        <p className="text-sm text-slate-500">Cinco estados que somam o orçado. Tudo pelo mês do pedido{acumulado ? ', acumulado' : ''}.</p>
+        <p className="text-sm text-slate-500">{comPedido ? 'Os estados somam o orçado, pelo mês do pedido (ou da conta lançada direto).' : 'A conta consome o orçamento do mês em que vence.'} O que passa da verba aparece como acima do orçado{acumulado ? '. Acumulado' : ''}.</p>
         <div className="overflow-x-auto mt-3">
           <table className="w-full text-sm">
             <thead>
@@ -274,11 +282,6 @@ export default function Lado({ lado, hoje, contas, linhas, orcamento, de, ate, e
             </tbody>
           </table>
         </div>
-        {soma('fora') > 0 && (
-          <p className="text-xs text-slate-500 mt-2">
-            Fora do orçamento: venda ou compra lançada direto, ou sem linha de orçamento ({brl(soma('fora'))} no período). Não entra nas colunas nem nos cinco estados; o que ainda está em aberto entra no total.
-          </p>
-        )}
       </div>
 
       <div className="card p-5">

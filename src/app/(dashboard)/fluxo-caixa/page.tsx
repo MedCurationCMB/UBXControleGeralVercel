@@ -12,7 +12,8 @@ interface Dados {
   hoje: string
   itens: Item[]
   saldoInicial: SaldoInicial | null
-  semData: number
+  semData: { qtd: number; valor: number }
+  semPedido: Record<'pagar' | 'receber', boolean>
   antigos: { saida: number; entrada: number }
   completo: boolean
   orcamento: LinhaOrcamento[]
@@ -171,7 +172,7 @@ export default function FluxoCaixaPage() {
       ) : recorte === 'tudo' ? (
         <Tudo dados={dados} de={desde} ate={ate} empresa={empresa} categoria={categoria} verDetalhe={setRecorte} abrirConciliacao={() => setAba('conciliado')} />
       ) : (
-        <Lado key={recorte} lado={recorte} hoje={dados.hoje} contas={dados.lados[recorte].contas} linhas={dados.lados[recorte].linhas}
+        <Lado key={recorte} lado={recorte} semPedido={dados.semPedido[recorte]} hoje={dados.hoje} contas={dados.lados[recorte].contas} linhas={dados.lados[recorte].linhas}
           orcamento={recorte === 'pagar' ? dados.orcamento : dados.orcamentoVendas} de={desde} ate={ate} empresa={empresa} categoria={categoria} />
       )}
     </div>

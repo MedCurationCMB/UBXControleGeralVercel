@@ -3,14 +3,15 @@
 import { useState, useEffect, useMemo } from 'react'
 import { ComposedChart, BarChart, Area, Bar, Line, XAxis, YAxis, Tooltip, ReferenceLine, ReferenceDot, ResponsiveContainer } from 'recharts'
 import {
-  ESTADOS, estadosPorMes, faixaConciliacao, itensDoOrcamento, mesesEntre, resumoCaixa,
+  ESTADOS, estadosPorMes, faixaConciliacao, itensDoOrcamento, mesesEntre, pedidosAntigos, resumoCaixa,
   type Camada, type Conta, type Item, type LinhaOrcamento, type LinhaPedido, type SaldoInicial,
 } from '@/lib/fluxoCaixa'
 import { brl, curto, dataBr, TOM, NOME_ESTADO } from './formato'
 
 interface Props {
   dados: {
-    hoje: string; itens: Item[]; saldoInicial: SaldoInicial | null; saldoBanco: SaldoInicial | null; completo: boolean; semData: number
+    hoje: string; itens: Item[]; saldoInicial: SaldoInicial | null; saldoBanco: SaldoInicial | null; completo: boolean; semData: { qtd: number; valor: number }
+    semPedido: Record<'pagar' | 'receber', boolean>
     orcamento: LinhaOrcamento[]; orcamentoVendas: LinhaOrcamento[]
     lados: Record<'pagar' | 'receber', { contas: Conta[]; linhas: LinhaPedido[] }>
   }
@@ -76,8 +77,9 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
     const doRecorte = linhas.filter(passa)
     const ids = new Set(doRecorte.map(l => l.pedido_id))
     const meses = estadosPorMes(contas.filter(c => passa(c) || (c.pedido_id != null && ids.has(c.pedido_id))), doRecorte, orcamento.filter(passa), mesesEntre(de, ate))
-    const total = (k: 'orcado' | 'fora' | 'excesso' | typeof ESTADOS[number]) => meses.reduce((s, m) => s + m[k], 0)
-    return { lado, nome, orcado: total('orcado'), fora: total('fora'), excesso: total('excesso'), estados: ESTADOS.map(e => ({ e, v: total(e) })) }
+    const total = (k: 'orcado' | 'acima' | typeof ESTADOS[number]) => meses.reduce((s, m) => s + m[k], 0)
+    const estados = ESTADOS.map(e => ({ e, v: total(e) })).filter(x => x.v > 0 || !dados.semPedido[lado] || (x.e !== 'emAprovacao' && x.e !== 'aLancar'))
+    return { lado, nome, orcado: total('orcado'), acima: total('acima'), estados }
   }), [dados, passa, de, ate])
 
   const linhas = useMemo(() => {
@@ -90,6 +92,14 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
   const paginas = Math.max(1, Math.ceil(linhas.length / POR_PAGINA))
 
   const menorMes = r.menor?.data.slice(0, 7)
+  const semPedido = dados.semPedido.pagar && dados.semPedido.receber
+  // pedidos de meses anteriores: o que falta lançar e o que já foi lançado e está em aberto
+  const antigo = (lado: 'pagar' | 'receber') => {
+    const lista = pedidosAntigos(dados.lados[lado].contas, dados.lados[lado].linhas.filter(passa), dados.hoje)
+    return { aLancar: lista.reduce((s, p) => s + p.valor, 0), aberto: lista.reduce((s, p) => s + p.aberto, 0) }
+  }
+  const antigos = { pagar: antigo('pagar'), receber: antigo('receber') }
+  const temAntigos = !semPedido || antigos.pagar.aLancar + antigos.receber.aLancar > 0
 
   return (
     <div className="space-y-5">
@@ -116,6 +126,12 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
         </div>
       )}
 
+      {dados.semData.qtd > 0 && (
+        <p className="card p-4 text-sm text-slate-800 border-amber-300">
+          <span className="font-semibold">{dados.semData.qtd} conta(s), {brl(dados.semData.valor)}, fora da projeção por falta de data.</span> Informe o vencimento para entrarem.
+        </p>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Cartao titulo={recorte ? 'Movimento até hoje' : 'Saldo hoje'} valor={brl(r.saldoHoje)}
           sub={recorte ? 'Com filtro, sem saldo inicial' : partida ? 'Partindo do saldo do banco' : dados.saldoInicial ? `Pelo sistema, desde ${dataBr(dados.saldoInicial.data)}` : 'Sem saldo inicial informado'} />
@@ -136,7 +152,7 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-xs text-slate-600">
           <span className="flex items-center gap-1.5"><span className="inline-block w-4 border-t" style={{ borderColor: '#0A1938' }} />Saldo: realizado até hoje, depois lançado + pedidos aprovados</span>
-          <span className="flex items-center gap-1.5"><span className="inline-block w-3.5 h-3 rounded-sm" style={{ background: '#e6e9f2' }} />Entre só o lançado e tudo, até o que espera aprovação</span>
+          {!semPedido && <span className="flex items-center gap-1.5"><span className="inline-block w-3.5 h-3 rounded-sm" style={{ background: '#e6e9f2' }} />Entre só o lançado e tudo, até o que espera aprovação</span>}
           {comOrcamento && <span className="flex items-center gap-1.5"><span className="inline-block w-4 border-t border-dashed border-slate-500" />Com o saldo do orçamento dos dois lados</span>}
         </div>
 
@@ -182,8 +198,7 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
         </div>
         <p className="text-xs text-slate-500 mt-2">
           Cada ponto é o saldo no fim do mês; o menor saldo é procurado dia a dia. O número sob o mês é o líquido (sem o que está em aprovação).
-          Contas vencidas em aberto entram hoje; o que falta lançar entra no último dia do mês do pedido.
-          {dados.semData > 0 && ` ${dados.semData} conta(s) sem data ficaram fora.`}
+          Contas vencidas em aberto entram hoje; o que falta lançar entra no último dia do mês do pedido, e a conta sem vencimento no último dia do mês da parcela ou do lançamento.
         </p>
       </div>
 
@@ -208,12 +223,7 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
                 <p className="text-xs text-slate-500 mt-1.5">
                   {[...x.estados].reverse().map(e => `${NOME_ESTADO[x.lado][e.e]} ${mil(e.v)}`).join(' · ')}
                 </p>
-                {(x.fora > 0 || x.excesso > 0) && (
-                  <p className="text-xs text-slate-700 mt-0.5">
-                    {x.fora > 0 && `Fora do orçamento (não consome verba): ${brl(x.fora)}. `}
-                    {x.excesso > 0 && `Contas acima do valor do pedido: ${brl(x.excesso)}.`}
-                  </p>
-                )}
+                {x.acima > 0 && <p className="text-xs font-semibold text-slate-800 mt-0.5">Acima do orçado: {brl(x.acima)}</p>}
               </div>
             )
           })}
@@ -223,7 +233,10 @@ export default function Tudo({ dados, de, ate, empresa, categoria, verDetalhe, a
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <Cartao titulo="Pagamentos vencidos em aberto" valor={brl(r.atrasoPagar.valor)} sub={`${r.atrasoPagar.qtd} conta(s). Entram hoje na projeção.`} />
         <Cartao titulo="Recebimentos em atraso" valor={brl(r.atrasoReceber.valor)} sub={`${r.atrasoReceber.partes} cliente(s). Entram hoje na projeção.`} />
-        <Cartao titulo="A lançar de pedidos de meses anteriores" valor={brl(r.antigos.pagar)} sub={`A pagar. A receber: ${brl(r.antigos.receber)}. Fora da projeção até serem revisados.`} />
+        {temAntigos && (
+          <Cartao titulo="Pedidos de meses anteriores" valor={brl(antigos.pagar.aLancar)}
+            sub={`A lançar (a pagar), fora da projeção, e ${brl(antigos.pagar.aberto)} lançados em aberto. A receber: ${brl(antigos.receber.aLancar)} a lançar e ${brl(antigos.receber.aberto)} em aberto.`} />
+        )}
       </div>
 
       <details className="card p-5">

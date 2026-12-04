@@ -1,6 +1,6 @@
 // node scripts/teste-fluxo-caixa.mts  (datas, sinais, pedido sem conta e saldo acumulado)
 import assert from 'node:assert/strict'
-import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, mesesSemExtrato, serie, aLancar, vencimentosPorDia, atrasadas, pedidosAntigos, itensDoOrcamento, linhasSemFluxo, estadosPorMes, faixaConciliacao, resumoCaixa, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
+import { itensDasContas, itensDosPedidos, itensDosAjustes, saldoDoSistema, mesesSemExtrato, serie, aLancar, vencimentosPorDia, atrasadas, pedidosAntigos, itensDoOrcamento, linhasDeConsumo, datasPrevistas, comSaldoLivre, estadosPorMes, faixaConciliacao, resumoCaixa, type Conta, type LinhaPedido } from '../src/lib/fluxoCaixa.ts'
 
 const hoje = '2026-12-10'
 const conta = (o: Partial<Conta>): Conta => ({
@@ -20,7 +20,7 @@ assert.deepEqual(c.itens.map(i => [i.data, i.valor, i.situacao]), [
   ['2026-12-20', -100, 'Previsto'], ['2026-12-10', -100, 'Atrasado'],
   ['2026-12-02', -90, 'Realizado'], ['2026-12-03', -80, 'Realizado'],
 ])
-assert.equal(c.semData, 1)
+assert.deepEqual(c.semData, { qtd: 1, valor: 100 })
 
 const linha = (o: Partial<LinhaPedido>): LinhaPedido => ({
   pedido_id: 2, mes: 12, ano: 2026, valor: 500, status: 'Autorizado', parte: 'C', empresa: 'X', categoria: 'Y', ...o,
@@ -78,26 +78,42 @@ assert.deepEqual(atrasadas(vc, hoje).map(a => [a.data, a.valor]), [['2026-12-05'
 // pedidos antigos: o que falta lançar de aprovado, só de meses anteriores ao atual
 assert.deepEqual(pedidosAntigos([conta({ pedido_id: 2, valor_pagar: 40 })],
   [linha({ mes: 10, valor: 100 }), linha({ mes: 11, valor: 100 }), linha({ mes: 12, valor: 500 }), linha({ pedido_id: 8, mes: 11, status: 'Aguardando Autorização' })], hoje)
-  .map(p => [p.pedido_id, p.mes, p.valor]), [[2, '2026-10', 160]])
+  .map(p => [p.pedido_id, p.mes, p.valor, p.aberto]), [[2, '2026-10', 160, 40]])
 
 assert.deepEqual(itensDoOrcamento(orc, hoje).map(i => [i.data, i.valor]), [['2026-12-31', -60]]) // saldo de novembro fica fora
 
 assert.deepEqual(itensDoOrcamento(orc, hoje, 'entrada').map(i => i.valor), [60])
-// pedido sem fluxo: mês do primeiro vencimento; sem conta, o da solicitação; com fluxo, não duplica
-const semFluxo = (o: { pedido_id: number }) => ({ valor: 80, status: 'Autorizado', parte: 'C', empresa: 'X', categoria: 'Y', data: '2026-10-09', ...o })
-assert.deepEqual(linhasSemFluxo([semFluxo({ pedido_id: 5 }), semFluxo({ pedido_id: 6 }), semFluxo({ pedido_id: 7 })], new Set([7]),
-  [conta({ pedido_id: 5, data_vencimento: '2027-01-10' }), conta({ pedido_id: 5, data_vencimento: '2026-12-10' })]).map(l => [l.pedido_id, l.mes, l.ano, l.valor]),
-  [[5, 12, 2026, 80], [6, 10, 2026, 80]])
+// conta sem vencimento: mês da parcela que ela ocupa; sem parcela, mês do lançamento
+const dp = datasPrevistas([conta({ pedido_id: 2, valor_pagar: 100 }), conta({ pedido_id: 2, data_vencimento: null, valor_pagar: 50 }),
+  conta({ pedido_id: 5, data_vencimento: null, data_lancamento: '2026-11-03' })], [linha({ mes: 11, valor: 100 }), linha({ mes: 12, valor: 200 })])
+assert.deepEqual(dp.map(x => x.data_prevista ?? null), [null, '2026-12-31', '2026-11-30'])
+const semVenc = itensDasContas('saida', [dp[2]], hoje)
+assert.deepEqual([semVenc.itens[0].data, semVenc.itens[0].situacao, semVenc.semData.qtd], [hoje, 'Previsto', 0])
 
-// cinco estados somam o orçado; pedido lançado direto fica fora
-const eo = [{ mes: '2026-12', valor: 1000, saldo: 460, empresa: 'X', categoria: 'Y' }, { mes: '2027-01', valor: 100, saldo: 100, empresa: 'X', categoria: 'Y' }]
+// lançamento direto: cada conta consome o mês do vencimento; pedido lançado em parte guarda o que falta
+const ped = (o: { pedido_id: number; valor: number }) => ({ status: 'Autorizado', parte: 'C', empresa: 'X', categoria: 'Y', data: '2026-10-09', ...o })
+const lc = linhasDeConsumo([linha({ pedido_id: 7, valor: 80 })], [ped({ pedido_id: 5, valor: 100 }), ped({ pedido_id: 6, valor: 30 }), ped({ pedido_id: 7, valor: 80 })], new Set([7]),
+  [conta({ pedido_id: 5, data_vencimento: '2027-01-10', valor_pagar: 40 }), conta({ pedido_id: 5, data_vencimento: '2026-12-10', valor_pagar: 40, status: 3, valor_pagamento: 40 })])
+assert.deepEqual(lc.map(l => [l.pedido_id, l.mes, l.valor, l.conta ?? null]),
+  [[7, 12, 80, null], [5, 1, 40, 'aberto'], [5, 12, 40, 'pago'], [5, 1, 20, null], [6, 10, 30, null]])
+
+// estouro: livre nunca negativo; o que passa vira "acima" e os estados continuam fechando
+const eo2 = [{ mes: '2026-12', valor: 50, saldo: 999, empresa: 'X', categoria: 'Y' }]
+const lancadas2 = [conta({ pedido_id: 5, data_vencimento: '2026-12-10', valor_pagar: 40 })]
+const linhas2 = [linha({ pedido_id: 5, valor: 40, direto: true, conta: 'aberto' }), linha({ pedido_id: 8, valor: 35 }), linha({ pedido_id: 8, empresa: 'Z', valor: 5 })]
+const [e2] = estadosPorMes(lancadas2, linhas2, eo2, ['2026-12'])
+assert.deepEqual([e2.orcado, e2.livre, e2.aPagar, e2.aLancar, e2.acima], [50, 0, 40, 40, 30])
+assert.equal(e2.livre + e2.emAprovacao + e2.aLancar + e2.aPagar + e2.pago, e2.orcado + e2.acima)
+assert.deepEqual(comSaldoLivre([...eo2, { mes: '2027-01', valor: 10, saldo: 0, empresa: 'X', categoria: 'Y' }], lancadas2, linhas2).map(o => o.saldo), [0, 10])
+
+// cinco estados somam o orçado; conta acima do valor do pedido entra no comprometido
+const eo = [{ mes: '2026-12', valor: 1000, saldo: 0, empresa: 'X', categoria: 'Y' }]
 const [ed] = estadosPorMes(
   [conta({ pedido_id: 2, status: 3, valor_pagar: 100, valor_pagamento: 105 }), conta({ pedido_id: 2, valor_pagar: 50 }),
     conta({ pedido_id: 9, valor_pagar: 40 }), conta({ pedido_id: 3, valor_pagar: 90 })],
-  [linha({ pedido_id: 2, valor: 500 }), linha({ pedido_id: 9, valor: 40, status: 'Aguardando Autorização' }),
-    linha({ pedido_id: 3, valor: 70, direto: true })],
+  [linha({ pedido_id: 2, valor: 500 }), linha({ pedido_id: 9, valor: 40, status: 'Aguardando Autorização' }), linha({ pedido_id: 3, valor: 70 })],
   eo, ['2026-12'])
-assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 460, emAprovacao: 40, aLancar: 350, aPagar: 50, pago: 100, fora: 70, foraAberto: 70, excesso: 20 })
+assert.deepEqual(ed, { mes: '2026-12', orcado: 1000, livre: 370, emAprovacao: 40, aLancar: 350, aPagar: 140, pago: 100, acima: 0 })
 assert.equal(ed.livre + ed.emAprovacao + ed.aLancar + ed.aPagar + ed.pago, ed.orcado)
 
 // recorte Tudo: saldo hoje é só o realizado; antigo fica fora da linha; menor saldo é procurado dia a dia
@@ -117,9 +133,6 @@ assert.deepEqual(rc.pontos.map(p => [p.chave, p.saldo, p.faixa]), [['hoje', 900,
 assert.deepEqual(rc.menor, { data: '2026-12-15', valor: 370 })
 assert.deepEqual(rc.barras[1], { chave: '2026-12', entradas: 600, pago: 100, lancado: 530, aLancar: 50, emAprovacao: 20, liquido: -80 })
 assert.deepEqual([rc.pagar, rc.atrasoPagar.valor, rc.antigos.pagar], [{ lancado: 530, aLancar: 50 }, 30, 999])
-
-// fora do orçamento já recebido não entra no "a receber"
-assert.equal(estadosPorMes([conta({ pedido_id: 3, status: 3, valor_pagar: 30, valor_pagamento: 30 })], [linha({ pedido_id: 3, valor: 70, direto: true })], [], ['2026-12'])[0].foraAberto, 40)
 
 // faixa de conciliação: % por valor; partir do banco troca o saldo inicial pela diferença
 const fc = [{ ...base, data: '2026-12-02', tipo: 'saida' as const, valor: -300, camada: 'lancado' as const, situacao: 'Realizado' as const, conciliado: '2026-12-02' },
